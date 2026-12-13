@@ -1,0 +1,324 @@
+package com.gitstudio.editor.core
+
+import android.content.Context
+import com.gitstudio.editor.data.BranchInfo
+import com.gitstudio.editor.data.CommitInfo
+import com.gitstudio.editor.data.FetchResult
+import com.gitstudio.editor.data.FileChange
+import com.gitstudio.editor.data.FileNode
+import com.gitstudio.editor.data.GitException
+import com.gitstudio.editor.data.RemoteConfig
+import okhttp3.Credentials
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+/**
+ * Git 业务层。本地操作全部走 C 内核，网络部分只负责 HTTP/TLS 与字节流搬运。
+ */
+class GitEngine(context: Context) {
+
+    private val appContext = context.applicationContext
+
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(180, TimeUnit.SECONDS)
+        .writeTimeout(180, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
+
+    // ------------------------------------------------------------------
+    // 本地操作
+    // ------------------------------------------------------------------
+
+    fun lastError(): String = NativeGit.lastError().ifEmpty { "未知错误" }
+
+    fun init(path: String): Boolean {
+        val dir = File(path)
+        if (!dir.exists()) dir.mkdirs()
+        return NativeGit.init(path) == 0
+    }
+
+    fun isRepository(path: String): Boolean = File(path, ".git/HEAD").exists()
+
+    fun status(repo: String): List<FileChange> {
+        val raw = NativeGit.status(repo) ?: return emptyList()
+        return raw.lineSequence().mapNotNull { line ->
+            if (line.length < 4) return@mapNotNull null
+            val staged = line[0]
+            val worktree = line[1]
+            val path = line.substring(3)
+            FileChange(path, staged, worktree)
+        }.toList()
+    }
+
+    fun log(repo: String, rev: String = "HEAD", limit: Int = 100): List<CommitInfo> {
+        val raw = NativeGit.log(repo, rev, limit) ?: return emptyList()
+        return raw.lineSequence().filter { it.isNotBlank() }.mapNotNull { line ->
+            runCatching {
+                val o = JSONObject(line)
+                CommitInfo(
+                    sha = o.getString("sha"),
+                    summary = o.optString("summary"),
+                    author = o.optString("author"),
+                    email = o.optString("email"),
+                    timeSeconds = o.optLong("time")
+                )
+            }.getOrNull()
+        }.toList()
+    }
+
+    fun branches(repo: String): List<BranchInfo> {
+        val raw = NativeGit.branches(repo) ?: return emptyList()
+        return raw.lineSequence().filter { it.isNotBlank() }.mapNotNull { line ->
+            val parts = line.split('\t')
+            if (parts.size < 3) null
+            else BranchInfo(parts[0], parts[1], parts[2] == "1")
+        }.toList()
+    }
+
+    fun currentBranch(repo: String): String =
+        branches(repo).firstOrNull { it.isHead }?.name ?: "main"
+
+    fun files(repo: String, subdir: String? = null): List<FileNode> {
+        val raw = NativeGit.listFiles(repo, subdir) ?: return emptyList()
+        return raw.lineSequence().filter { it.isNotBlank() }.mapNotNull { line ->
+            val parts = line.split('\t')
+            if (parts.size < 3) null
+            else FileNode(
+                path = parts[1],
+                name = parts[1].substringAfterLast('/'),
+                size = parts[2].toLongOrNull() ?: 0L
+            )
+        }.sortedBy { it.path }.toList()
+    }
+
+    fun stage(repo: String, path: String) = ensure(NativeGit.stage(repo, path), "暂存失败")
+    fun unstage(repo: String, path: String) = ensure(NativeGit.unstage(repo, path), "取消暂存失败")
+    fun discard(repo: String, path: String) = ensure(NativeGit.discard(repo, path), "还原文件失败")
+
+    fun commit(repo: String, message: String, author: String, email: String, amend: Boolean = false): String {
+        if (message.isBlank()) throw GitException("提交信息不能为空")
+        return NativeGit.commit(repo, message.trim(), author, email, amend)
+            ?: throw GitException(lastError())
+    }
+
+    fun diff(repo: String, path: String, staged: Boolean): String =
+        NativeGit.diff(repo, path, staged) ?: ""
+
+    fun readFile(repo: String, path: String, rev: String = "HEAD"): String =
+        NativeGit.readFile(repo, rev, path) ?: ""
+
+    /** 编辑器打开：优先读工作区当前内容，没有则回退到 HEAD 版本 */
+    fun readWorkingFile(repo: String, path: String): String {
+        val file = File(repo, path)
+        if (file.exists() && file.isFile) {
+            if (file.length() > 2L * 1024 * 1024) throw GitException("文件超过 2MB，暂不支持内置编辑器")
+            return runCatching { file.readText() }.getOrElse { "" }
+        }
+        return readFile(repo, path)
+    }
+
+    fun writeFile(repo: String, path: String, content: String) {
+        ensure(NativeGit.writeFile(repo, path, content), "保存失败")
+    }
+
+    fun createBranch(repo: String, name: String, from: String? = null) =
+        ensure(NativeGit.createBranch(repo, name, from), "创建分支失败")
+
+    fun deleteBranch(repo: String, name: String) =
+        ensure(NativeGit.deleteBranch(repo, name), "删除分支失败")
+
+    fun checkout(repo: String, rev: String) =
+        ensure(NativeGit.checkout(repo, rev), "切换失败")
+
+    fun createTag(repo: String, name: String, message: String?): String =
+        NativeGit.tag(repo, name, message) ?: throw GitException(lastError())
+
+    fun stash(repo: String, message: String?): String =
+        NativeGit.stash(repo, message) ?: throw GitException(lastError())
+
+    fun stashPop(repo: String) {
+        NativeGit.stashPop(repo) ?: throw GitException(lastError())
+    }
+
+    fun commitCount(repo: String): Int = NativeGit.commitCount(repo)
+
+    /** 当前 HEAD 的完整 SHA，空仓库返回空串 */
+    fun headSha(repo: String): String =
+        runCatching { NativeGit.head(repo)?.trim().orEmpty() }.getOrDefault("")
+
+    fun fileHistory(repo: String, path: String, limit: Int = 50): List<CommitInfo> {
+        val raw = NativeGit.fileHistory(repo, path, limit) ?: return emptyList()
+        return raw.lineSequence().filter { it.isNotBlank() }.mapNotNull { line ->
+            runCatching {
+                val o = JSONObject(line)
+                CommitInfo(
+                    sha = o.getString("sha"),
+                    summary = o.optString("summary"),
+                    author = o.optString("author"),
+                    email = "",
+                    timeSeconds = o.optLong("time")
+                )
+            }.getOrNull()
+        }.toList()
+    }
+
+    private fun ensure(rc: Int, fallback: String) {
+        if (rc != 0) {
+            val detail = lastError()
+            throw GitException(if (detail.isBlank()) fallback else "$fallback：$detail")
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 远端：配置化推送 / 拉取 / 克隆
+    // ------------------------------------------------------------------
+
+    fun normalizeBaseUrl(input: String): String {
+        var url = input.trim()
+        if (url.isEmpty()) throw GitException("请先填写仓库地址")
+        if (!url.startsWith("http://") && !url.startsWith("https://")) {
+            url = "https://$url"
+        }
+        while (url.endsWith("/")) url = url.dropLast(1)
+        if (url.endsWith("/info/refs")) url = url.removeSuffix("/info/refs")
+        if (!url.endsWith(".git")) url = "$url.git"
+        return url
+    }
+
+    private fun authHeader(token: String): String =
+        if (token.isBlank()) "" else Credentials.basic("x-access-token", token)
+
+    private fun requestBuilder(url: String, token: String): Request.Builder {
+        val builder = Request.Builder()
+            .url(url)
+            .header("User-Agent", "GitStudio/0.1")
+            .header("Accept", "*/*")
+        val auth = authHeader(token)
+        if (auth.isNotEmpty()) builder.header("Authorization", auth)
+        return builder
+    }
+
+    /** 读取远端引用广告，返回 "sha<TAB>ref" 文本 */
+    private fun discover(base: String, token: String, service: String): String {
+        val url = "$base/info/refs?service=git-$service"
+        client.newCall(requestBuilder(url, token).get().build()).execute().use { resp ->
+            if (resp.code == 401 || resp.code == 403) {
+                throw GitException("认证失败（HTTP ${resp.code}），请检查 Personal Access Token 权限")
+            }
+            if (!resp.isSuccessful) {
+                throw GitException("无法访问仓库（HTTP ${resp.code}）：$base")
+            }
+            val body = resp.body?.bytes() ?: throw GitException("远端返回为空")
+            return NativeGit.parseRefs(body) ?: ""
+        }
+    }
+
+    fun testConnection(remote: RemoteConfig): String {
+        val base = normalizeBaseUrl(remote.url)
+        val refs = discover(base, remote.token, "upload-pack")
+        val count = refs.lineSequence().count { it.isNotBlank() }
+        return if (count == 0) "连接成功，仓库为空" else "连接成功，发现 $count 个引用"
+    }
+
+    fun push(repo: String, remote: RemoteConfig, branch: String): String {
+        val base = normalizeBaseUrl(remote.url)
+        val refName = "refs/heads/$branch"
+        val remoteRefs = discover(base, remote.token, "receive-pack")
+
+        val oldSha = remoteRefs.lineSequence()
+            .map { it.split('\t') }
+            .firstOrNull { it.size == 2 && it[1] == refName }
+            ?.get(0)
+
+        val payload = NativeGit.buildPushRequest(repo, branch, oldSha, refName)
+            ?: throw GitException("打包失败：${lastError()}")
+
+        val request = requestBuilder("$base/git-receive-pack", remote.token)
+            .header("Content-Type", "application/x-git-receive-pack-request")
+            .header("Accept", "application/x-git-receive-pack-result")
+            .post(payload.toRequestBody("application/x-git-receive-pack-request".toMediaType()))
+            .build()
+
+        client.newCall(request).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw GitException("推送失败（HTTP ${resp.code}）")
+            }
+            val body = resp.body?.bytes() ?: ByteArray(0)
+            val report = NativeGit.parseReport(body).orEmpty().trim()
+            if (report.isNotEmpty()) throw GitException(report)
+            return if (oldSha.isNullOrEmpty()) "已创建远端分支 $branch" else "已推送到 $branch"
+        }
+    }
+
+    fun fetch(repo: String, remote: RemoteConfig, branch: String): FetchResult {
+        val base = normalizeBaseUrl(remote.url)
+        val refName = "refs/heads/$branch"
+
+        val remoteRefs = discover(base, remote.token, "upload-pack")
+        val remoteSha = remoteRefs.lineSequence()
+            .map { it.split('\t') }
+            .firstOrNull { it.size == 2 && it[1] == refName }
+            ?.get(0)
+            ?: throw GitException("远端不存在分支 $branch")
+
+        val localSha = NativeGit.resolve(repo, refName)
+        if (localSha == remoteSha) {
+            return FetchResult(remoteSha, 0, upToDate = true)
+        }
+
+        val payload = NativeGit.buildFetchRequest(remoteSha, localSha)
+            ?: throw GitException("构建拉取请求失败")
+
+        val request = requestBuilder("$base/git-upload-pack", remote.token)
+            .header("Content-Type", "application/x-git-upload-pack-request")
+            .header("Accept", "application/x-git-upload-pack-result")
+            .post(payload.toRequestBody("application/x-git-upload-pack-request".toMediaType()))
+            .build()
+
+        client.newCall(request).execute().use { resp ->
+            if (!resp.isSuccessful) throw GitException("拉取失败（HTTP ${resp.code}）")
+            val body = resp.body?.bytes() ?: throw GitException("远端无数据")
+
+            val packStart = indexOfPack(body)
+            if (packStart < 0) throw GitException("响应中没有 pack 数据")
+            val pack = body.copyOfRange(packStart, body.size)
+
+            val count = NativeGit.unpackPack(repo, pack)
+            if (count < 0) throw GitException("解析 pack 失败：${lastError()}")
+
+            NativeGit.writeRef(repo, refName, remoteSha)
+            NativeGit.checkout(repo, branch)
+            return FetchResult(remoteSha, count, upToDate = false)
+        }
+    }
+
+    fun clone(repoDir: String, remote: RemoteConfig, branch: String): FetchResult {
+        if (!isRepository(repoDir)) {
+            if (!init(repoDir)) throw GitException("初始化仓库失败：${lastError()}")
+        }
+        return fetch(repoDir, remote, branch)
+    }
+
+    private fun indexOfPack(data: ByteArray): Int {
+        val magic = byteArrayOf('P'.code.toByte(), 'A'.code.toByte(), 'C'.code.toByte(), 'K'.code.toByte())
+        outer@ for (i in 0..data.size - 4) {
+            for (j in 0..3) {
+                if (data[i + j] != magic[j]) continue@outer
+            }
+            return i
+        }
+        return -1
+    }
+
+    fun defaultWorkspace(): File {
+        val dir = File(appContext.filesDir, "projects")
+        if (!dir.exists()) dir.mkdirs()
+        return dir
+    }
+}

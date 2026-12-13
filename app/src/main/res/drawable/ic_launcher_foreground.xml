@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  图标主体：一条主干 + 一条分叉 + 三个提交节点 + 一点星芒。
+  用「分支」直白地表达 Git，用星芒暗示 AI 助手。
+  所有坐标落在 108x108 的安全区（24–84）内，避免被系统裁切。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 主干 -->
+    <path
+        android:pathData="M44,32 L44,76"
+        android:strokeColor="#FF2E4A63"
+        android:strokeWidth="8"
+        android:strokeLineCap="round" />
+
+    <!-- 分叉 -->
+    <path
+        android:pathData="M44,58 C53,58 59,52 67,46"
+        android:strokeColor="#FF2E4A63"
+        android:strokeWidth="8"
+        android:strokeLineCap="round"
+        android:fillColor="@android:color/transparent" />
+
+    <!-- 顶部提交节点：雾蓝 -->
+    <path
+        android:pathData="M44,32m-7.5,0a7.5,7.5 0 1,0 15,0a7.5,7.5 0 1,0 -15,0"
+        android:fillColor="#FF4E7093" />
+    <path
+        android:pathData="M44,32m-3,0a3,3 0 1,0 6,0a3,3 0 1,0 -6,0"
+        android:fillColor="#FFF7FAFD" />
+
+    <!-- 底部提交节点：苔绿 -->
+    <path
+        android:pathData="M44,76m-7.5,0a7.5,7.5 0 1,0 15,0a7.5,7.5 0 1,0 -15,0"
+        android:fillColor="#FF6F9282" />
+    <path
+        android:pathData="M44,76m-3,0a3,3 0 1,0 6,0a3,3 0 1,0 -6,0"
+        android:fillColor="#FFF7FAFD" />
+
+    <!-- 分叉节点：暖沙 -->
+    <path
+        android:pathData="M67,46m-6.5,0a6.5,6.5 0 1,0 13,0a6.5,6.5 0 1,0 -13,0"
+        android:fillColor="#FFB08A57" />
+    <path
+        android:pathData="M67,46m-2.6,0a2.6,2.6 0 1,0 5.2,0a2.6,2.6 0 1,0 -5.2,0"
+        android:fillColor="#FFFBF7F0" />
+
+    <!-- 星芒：AI -->
+    <path
+        android:pathData="M72,66 L74.2,72 L80,74.2 L74.2,76.4 L72,82.4 L69.8,76.4 L64,74.2 L69.8,72 Z"
+        android:fillColor="#FF3E5C7A"
+        android:fillAlpha="0.9" />
+</vector>

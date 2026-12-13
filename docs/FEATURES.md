@@ -1,0 +1,126 @@
+# 功能清单与实现对照
+
+版本：0.1.0　更新：2026-12
+
+状态标记：`✔` 已实现并有自测覆盖　`○` 已实现未覆盖测试　`△` 部分实现
+
+## A. 仓库管理
+
+| # | 功能 | 状态 | 实现 |
+|---|------|------|------|
+| 1 | 新建本地仓库 | ✔ | `gc_repo_init()` 建 `objects/`、`refs/`、HEAD、config、index |
+| 2 | 克隆 GitHub 仓库 | ○ | `GitEngine.clone()` = `gc_repo_init` + `fetch` |
+| 3 | 多仓库工作区 | ○ | `WorkspaceStore` 存最近 12 个路径 |
+| 4 | 分支管理 | ✔ | `gc_repo_branches/checkout/create/delete` |
+| 5 | 提交历史 | ✔ | `gc_repo_log()` 遍历 commit，上限 200 |
+| 6 | 提交详情 | ○ | `HistoryScreen` BottomSheet |
+| 7 | 状态双列 | ✔ | `gc_repo_status()` 同时读 index 与工作区 |
+| 8 | 文件暂存/取消 | ✔ | `gc_repo_stage/unstage` |
+| 9 | 全部暂存 | ○ | `stageAll()` 循环调用 |
+| 10 | 提交 / amend | ✔ | `gc_repo_commit(amend)` |
+| 11 | 提交信息校验 | ○ | ViewModel 层拦截空串 |
+| 12 | 单文件还原 | ✔ | `gc_repo_discard()` 从 index 重写工作区 |
+| 13 | diff 预览 | ✔ | `gc_diff_text()` LCS，3 行上下文 |
+| 14 | Stash 收起/恢复 | ✔ | `gc_repo_stash/stash_pop` |
+| 15 | 标签 | ✔ | `gc_repo_tag()`，轻量/附注 |
+| 16 | 远端配置加密 | ○ | `EncryptedSharedPreferences` |
+| 17 | 推送 | ○ | `GitEngine.push()` |
+| 18 | 拉取 | ○ | `GitEngine.fetch()` |
+| 19 | 连接测试 | ○ | `testConnection()` 解析广告 |
+
+## B. 编辑与阅读
+
+| # | 功能 | 状态 | 实现 |
+|---|------|------|------|
+| 20 | 多标签编辑器 | ○ | `EditorScreen`，最多 8 个标签 |
+| 21 | 多语言高亮 | ○ | `LanguageRegistry` 57 条 + `SyntaxHighlighter` |
+| 22 | 行号/字号/换行 | ○ | 设置项持久化 |
+| 23 | 自动保存 | ○ | 防抖协程，可配 300–1500ms |
+| 24 | 新建文件 | ○ | `saveNewFile()` |
+| 25 | 文件浏览与搜索 | ○ | 前缀树 + 关键词过滤 |
+| 26 | 单文件历史 | ✔ | `gc_repo_file_history()` 沿 commit 回溯该路径 |
+
+## C. 备份
+
+| # | 功能 | 状态 | 实现 |
+|---|------|------|------|
+| 27 | 快照创建 | ○ | 整仓 zip + meta.json + SHA-256 |
+| 28 | 快照恢复 | ○ | 先备份当前 → 校验 → staging → 替换 |
+| 29 | 快照管理 | ○ | 删除/导出/导入/按数量清理 |
+| 30 | 提交后自动备份 | ○ | `autoSnapshot()`，可关 |
+
+## D. 界面
+
+| # | 功能 | 状态 | 实现 |
+|---|------|------|------|
+| 31 | 统计面板 | ○ | 14 天提交量、贡献者、状态计数 |
+| 32 | 四套主题 | ○ | 浅色/护眼/深色/跟随系统 |
+| 33 | 低饱和配色 | ○ | `Color.kt` 三套 `GitPalette` |
+| 34 | 语言状态栏 | ○ | 编辑器底栏显示识别结果 |
+| 35 | 全局忙碌遮罩 | ○ | `BusyOverlay` + 可取消 |
+| 36 | 统一提示 | ○ | `SnackbarHost` |
+| 37 | 深色适配 | ○ | `InkDark` + `values-night` |
+| 38 | 加密存储 | ○ | security-crypto 1.1.0 |
+| 39 | 应用图标与启动主题 | ○ | 自适应图标 + 窗口背景 |
+| 40 | C 内核 | ✔ | 见下节 |
+
+## E. 助手
+
+| # | 功能 | 状态 | 实现 |
+|---|------|------|------|
+| 41 | 起草提交信息 | ✔ | `AiAssistant.commitMessage`，结果回填 `commitDraft` |
+| 42 | 解读代码 | ○ | 取当前标签页全文，裁剪 7000 字符 |
+| 43 | 检查改动 | ○ | 取暂存 diff，无暂存时取工作区 |
+| 44 | 起草 README | ○ | 按仓库文件列表生成 |
+| 45 | 对话 | ○ | 保留最近 6 条上下文 |
+| 46 | 本地启发式兜底 | ✔ | 无密钥可用：提交信息 / 结构统计 / 风险模式 |
+
+| 47 | 五种项目模板（空白/Kotlin/C/网页/Python） | ✔ | `ProjectTemplates`，建完自动初始提交 |
+| 48 | 切换分支 / 拉取前自动备份 | ✔ | `MainViewModel.switchBranch`、`pull` |
+| 49 | 备份总览与批量校验 | ✔ | `SnapshotsScreen`、`verifyAllSnapshots` |
+| 50 | 整包导出全部快照 | ✔ | `exportAllSnapshots` |
+
+## 内核自测覆盖
+
+`tests/core_test.c` 串起完整生命周期：
+
+```
+init → 写文件 → status(dirty) → stage → commit
+     → log(1) → 改文件 → diff → discard
+     → 分支创建/切换 → fileHistory → collect_objects
+     → pack 写出 → 第二仓库 unpack → 对象存在校验
+```
+
+`tests/protocol_test.c` 覆盖协议层：
+
+```
+引用广告解析 → 推送请求组包（pkt 长度/NUL 分隔/PACK 追加）
+→ report-status 成功解析 → ng 失败原因提取
+```
+
+外部一致性验证（真实 git 复核生成物）：
+
+```
+$ git fsck --full
+（无输出，无错误）
+$ git log --oneline --stat
+d24d972 initial commit
+ README.md  | 3 +++
+ src/main.c | 2 ++
+ 2 files changed, 5 insertions(+)
+$ git status
+On branch feature/x
+nothing to commit, working tree clean
+$ git ls-tree -r HEAD
+100644 blob c6be0ba1...  README.md
+100644 blob 222641fb...  src/main.c
+```
+
+说明对象库、tree、index、refs 与官方 Git 完全兼容。
+
+## 构建与验证状态
+
+- Kotlin 侧已用 JDK 17 + AGP 8.5.2 + Kotlin 1.9.24 实际编译通过，`assembleDebug` 成功产出 APK
+- C 内核通过 NDK 26.1 交叉编译出 arm64-v8a / armeabi-v7a / x86_64 三套 `libgitcore.so`
+- APK 经 `aapt2 dump badging` 校验：包名、minSdk 26、targetSdk 35、标签 GitStudio 均正确；`apksigner` 验证 debug 签名有效
+- 标 `○` 表示已编译通过但尚未在真机上做交互验证

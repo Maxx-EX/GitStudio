@@ -1,0 +1,192 @@
+package com.gitstudio.editor.core
+
+import com.gitstudio.editor.data.AiBubble
+import com.gitstudio.editor.data.AiConfig
+
+/**
+ * AI 业务封装。
+ *
+ * 设计原则：
+ * 1. 配了密钥走远端模型；没配密钥走本地启发式，功能不会变成死按钮。
+ * 2. 远端失败不静默降级，直接把错误抛给 UI，避免「看起来成功了其实是假结果」。
+ * 3. 送进去的上下文做长度裁剪，避免一次贴整个仓库把 token 烧穿。
+ */
+class AiAssistant(private val client: AiClient = AiClient()) {
+
+    // ------------------------------------------------------------------
+    // 四个固定动作
+    // ------------------------------------------------------------------
+
+    fun commitMessage(cfg: AiConfig, diff: String, files: List<String>, branch: String): String {
+        val clipped = clip(diff, 6000)
+        if (!cfg.ready) return localCommitMessage(files, clipped)
+
+        val prompt = buildString {
+            appendLine("你是资深工程师，正在为一次 Git 提交写说明。")
+            appendLine("当前分支：$branch")
+            appendLine("改动文件：${files.joinToString("、").ifBlank { "无" }}")
+            appendLine("以下是 diff：")
+            appendLine(clipped.ifBlank { "（无 diff 文本）" })
+        }
+
+        return client.chat(
+            cfg,
+            listOf(
+                "system" to "你只输出提交说明本身，不要解释、不要代码块围栏。" +
+                    "格式：第一行是不超过 50 字的摘要（可用 feat/fix/refactor/docs/chore 前缀），" +
+                    "空一行后最多三条要点，每条以 - 开头。全部使用中文。",
+                "user" to prompt
+            )
+        ).trim()
+    }
+
+    fun explain(cfg: AiConfig, code: String, path: String, language: String): String {
+        if (code.isBlank()) return "这个文件还是空的，先写点内容再让我看。"
+        val clipped = clip(code, 7000)
+        if (!cfg.ready) return localExplain(code, path, language)
+
+        return client.chat(
+            cfg,
+            listOf(
+                "system" to "你是代码讲解员。只根据用户给出的代码回答，不要臆测没出现的实现。" +
+                    "用中文，先一句话说这个文件干什么，再分 3-5 条讲关键结构（类型、函数、数据流），" +
+                    "最后指出一个值得注意的细节。总长度不超过 320 字。",
+                "user" to "文件：$path（$language）\n\n$clipped"
+            )
+        ).trim()
+    }
+
+    fun review(cfg: AiConfig, diff: String, files: List<String>): String {
+        if (diff.isBlank()) return "暂存区没有内容，先暂存改动我再审查。"
+        val clipped = clip(diff, 7000)
+        if (!cfg.ready) return localReview(diff, files)
+
+        return client.chat(
+            cfg,
+            listOf(
+                "system" to "你是严格的代码审查者。基于 diff 找真实问题：逻辑错误、边界条件、" +
+                    "资源泄漏、并发风险、安全与隐私、可读性。每条给出「问题 - 位置 - 建议」。" +
+                    "没有明显问题时直接说没有，不要为了凑数编造。中文，最多 5 条，总长不超过 400 字。",
+                "user" to "改动文件：${files.joinToString("、")}\n\n$clipped"
+            )
+        ).trim()
+    }
+
+    fun readme(cfg: AiConfig, repoName: String, files: List<String>): String {
+        val list = files.take(120)
+        if (!cfg.ready) {
+            return buildString {
+                appendLine("# $repoName")
+                appendLine()
+                appendLine("一个用 GitStudio 管理的项目。")
+                appendLine()
+                appendLine("## 文件结构")
+                appendLine()
+                list.forEach { appendLine("- `$it`") }
+                appendLine()
+                appendLine("## 开始使用")
+                appendLine()
+                appendLine("```bash")
+                appendLine("git clone <仓库地址>")
+                appendLine("```")
+            }
+        }
+
+        return client.chat(
+            cfg,
+            listOf(
+                "system" to "你是技术写作者。根据仓库文件名推断项目类型，写一份简洁 README：" +
+                    "标题、一句话简介、目录说明、运行方式、许可证占位。不要编造不存在的脚本或依赖，" +
+                    "不确定的地方写成「待补充」。用中文，Markdown 输出。",
+                "user" to "仓库名：$repoName\n文件列表：\n${list.joinToString("\n")}"
+            )
+        ).trim()
+    }
+
+    fun chat(cfg: AiConfig, history: List<AiBubble>, input: String): String {
+        if (!cfg.ready) {
+            return "还没配置密钥，现在只能做本地分析。\n\n" +
+                "可以去「设置 → 助手」填入任意兼容服务的密钥，" +
+                "比如 OpenAI、DeepSeek、Moonshot，或者本机的 Ollama。\n\n" +
+                "在配好之前，上面四个快捷动作仍然可用，结果由本地规则生成。"
+        }
+
+        val messages = mutableListOf(
+            "system" to ("你是 GitStudio 内置的编程助手，服务于手机上的 Git 仓库编辑场景。" +
+                "回答简洁、具体，优先给可执行的下一步。涉及代码时用短代码块。默认中文。")
+        )
+        history.takeLast(6).forEach { messages += it.role to clip(it.text, 2000) }
+        messages += "user" to input
+        return client.chat(cfg, messages).trim()
+    }
+
+    fun test(cfg: AiConfig): String = client.ping(cfg)
+
+    // ------------------------------------------------------------------
+    // 本地启发式（无密钥时）
+    // ------------------------------------------------------------------
+
+    private fun localCommitMessage(files: List<String>, diff: String): String {
+        val added = diff.lineSequence().count { it.startsWith("+") && !it.startsWith("+++") }
+        val removed = diff.lineSequence().count { it.startsWith("-") && !it.startsWith("---") }
+
+        val head = when {
+            files.isEmpty() -> "chore: 更新工作区"
+            files.size == 1 -> "chore: 更新 ${files.first().substringAfterLast('/')}"
+            else -> "chore: 更新 ${files.size} 个文件"
+        }
+
+        val body = files.take(3).joinToString("\n") { "- ${it}" }
+        val stat = if (added + removed > 0) "\n\n+$added / -$removed 行" else ""
+        return head + "\n\n" + body + stat
+    }
+
+    private fun localExplain(code: String, path: String, language: String): String {
+        val lines = code.lines().size
+        val funcs = Regex("""(fun|def|function|void|int|public|private|func)\s+([A-Za-z_]\w*)\s*\(""")
+            .findAll(code).map { it.groupValues[2] }.distinct().take(8).toList()
+        val types = Regex("""(class|struct|interface|object|enum)\s+([A-Za-z_]\w*)""")
+            .findAll(code).map { it.groupValues[2] }.distinct().take(6).toList()
+        val todos = Regex("""TODO|FIXME|XXX""").findAll(code).count()
+
+        return buildString {
+            appendLine("本地分析（未配置密钥，只做结构化统计）：")
+            appendLine()
+            appendLine("· 文件：$path")
+            appendLine("· 语言：$language，共 $lines 行")
+            if (types.isNotEmpty()) appendLine("· 类型定义：${types.joinToString("、")}")
+            if (funcs.isNotEmpty()) appendLine("· 函数/方法：${funcs.joinToString("、")}")
+            appendLine("· 平均行长：${if (lines > 0) code.length / lines else 0} 字符")
+            if (todos > 0) appendLine("· 待办标记：$todos 处")
+        }
+    }
+
+    private fun localReview(diff: String, files: List<String>): String {
+        val issues = mutableListOf<String>()
+        val addedLines = diff.lines().filter { it.startsWith("+") && !it.startsWith("+++") }
+
+        if (addedLines.any { it.contains("printStackTrace") }) issues += "出现了 printStackTrace，建议改成结构化日志"
+        if (addedLines.any { it.contains("http://") }) issues += "新增了明文 http 地址，检查是否应改为 https"
+        if (addedLines.any { it.contains("TODO") || it.contains("FIXME") }) issues += "新增了 TODO/FIXME，确认是否要随本次提交进入主干"
+        if (addedLines.any { it.length > 140 }) issues += "有超长行（>140 字符），影响手机端阅读"
+        if (addedLines.any { it.contains("password", true) && it.contains("=") }) issues += "疑似硬编码密码，务必改为配置项"
+        if (diff.lines().any { it.startsWith("-") && !it.startsWith("---") } &&
+            addedLines.isEmpty()
+        ) issues += "只有删除没有新增，确认不是误删"
+
+        if (issues.isEmpty()) {
+            return "本地快检：暂存改动里没有命中常见风险模式（明文 http、硬编码密码、超长行、TODO）。\n" +
+                "涉及 ${files.size} 个文件，建议提交前自己再扫一遍边界条件。"
+        }
+        return buildString {
+            appendLine("本地快检发现 ${issues.size} 处值得看的点：")
+            issues.forEach { appendLine("· $it") }
+            appendLine()
+            appendLine("配置密钥后可以得到更细的逻辑级审查。")
+        }
+    }
+
+    private fun clip(text: String, limit: Int): String =
+        if (text.length <= limit) text
+        else text.take(limit) + "\n…（已截断 ${text.length - limit} 字符）"
+}

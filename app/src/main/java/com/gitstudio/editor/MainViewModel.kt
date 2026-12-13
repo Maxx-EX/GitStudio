@@ -1,0 +1,981 @@
+package com.gitstudio.editor
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.gitstudio.editor.core.AiAssistant
+import com.gitstudio.editor.core.GitEngine
+import com.gitstudio.editor.data.AiAction
+import com.gitstudio.editor.data.AiBubble
+import com.gitstudio.editor.data.AppSettings
+import com.gitstudio.editor.data.BranchInfo
+import com.gitstudio.editor.data.CommitInfo
+import com.gitstudio.editor.data.EditorTab
+import com.gitstudio.editor.data.FileChange
+import com.gitstudio.editor.data.FileNode
+import com.gitstudio.editor.data.GitException
+import com.gitstudio.editor.data.ProjectTemplate
+import com.gitstudio.editor.data.RemoteConfig
+import com.gitstudio.editor.data.RepoSummary
+import com.gitstudio.editor.data.SettingsStore
+import com.gitstudio.editor.data.SnapshotMeta
+import com.gitstudio.editor.data.SnapshotStore
+import com.gitstudio.editor.data.WorkspaceStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+data class UiState(
+    val loading: Boolean = false,
+    val busyLabel: String? = null,
+    val repoPath: String = "",
+    val repoName: String = "",
+    val branch: String = "main",
+    val commitCount: Int = 0,
+    val changes: List<FileChange> = emptyList(),
+    val commits: List<CommitInfo> = emptyList(),
+    val branches: List<BranchInfo> = emptyList(),
+    val files: List<FileNode> = emptyList(),
+    val snapshots: List<SnapshotMeta> = emptyList(),
+    val recents: List<RepoSummary> = emptyList(),
+    val tabs: List<EditorTab> = emptyList(),
+    val activePath: String? = null,
+    val diffs: Map<String, String> = emptyMap(),
+    val fileHistory: List<CommitInfo> = emptyList(),
+    val selectedCommit: CommitInfo? = null,
+    val message: String? = null,
+    val error: String? = null,
+    val aiMessages: List<AiBubble> = emptyList(),
+    val aiBusy: Boolean = false,
+    val commitDraft: String = "",
+    val snapshotBytes: Long = 0,
+    val snapshotLatest: Long = 0
+) {
+    val hasRepo: Boolean get() = repoPath.isNotEmpty()
+    val stagedCount: Int get() = changes.count { it.isStaged }
+    val changedCount: Int get() = changes.size
+}
+
+class MainViewModel(app: Application) : AndroidViewModel(app) {
+
+    private val engine = GitEngine(app)
+    private val settingsStore = SettingsStore(app)
+    private val snapshotStore = SnapshotStore(app)
+    private val workspaceStore = WorkspaceStore(app)
+    private val ai = AiAssistant()
+    private var lastAutoBackupAt = 0L
+    private var lastAutoCommitCount = -1
+
+    private val _state = MutableStateFlow(UiState())
+    val state: StateFlow<UiState> = _state.asStateFlow()
+
+    val settings: StateFlow<AppSettings> = settingsStore.settings
+
+    init {
+        viewModelScope.launch {
+            _state.update {
+                val stats = snapshotStore.stats()
+                it.copy(
+                    recents = workspaceStore.list(),
+                    snapshots = snapshotStore.list(),
+                    snapshotBytes = stats.totalBytes,
+                    snapshotLatest = stats.latestAt
+                )
+            }
+            startAutoBackupLoop()
+            workspaceStore.list().firstOrNull()?.let { openRepo(it.path, silent = true) }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 仓库
+    // ------------------------------------------------------------------
+
+    fun openRepo(path: String, silent: Boolean = false) {
+        viewModelScope.launch {
+            _state.update { it.copy(loading = true, busyLabel = "读取仓库…", error = null) }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = File(path)
+                    if (!dir.exists()) dir.mkdirs()
+                    if (!engine.isRepository(path)) {
+                        if (!engine.init(path)) throw GitException("初始化仓库失败：${engine.lastError()}")
+                    }
+                    val changes = engine.status(path)
+                    val commits = engine.log(path, "HEAD", 200)
+                    val branches = engine.branches(path)
+                    val branch = branches.firstOrNull { it.isHead }?.name ?: "main"
+                    val files = engine.files(path)
+                    val count = engine.commitCount(path)
+                    Loaded(path, changes, commits, branches, branch, files, count)
+                }
+            }
+
+            result.onSuccess { loaded ->
+                _state.update {
+                    it.copy(
+                        loading = false,
+                        busyLabel = null,
+                        repoPath = loaded.path,
+                        repoName = File(loaded.path).name,
+                        branch = loaded.branch,
+                        changes = loaded.changes,
+                        commits = loaded.commits,
+                        branches = loaded.branches,
+                        files = loaded.files,
+                        commitCount = loaded.count,
+                        recents = workspaceStore.list(),
+                        tabs = emptyList(),
+                        activePath = null,
+                        diffs = emptyMap()
+                    )
+                }
+                workspaceStore.touch(loaded.path, loaded.branch, loaded.count)
+                maybeAutoSnapshot(loaded.path, loaded.branch, loaded.count)
+                if (!silent) showMessage("已打开 ${File(loaded.path).name}")
+            }.onFailure { e ->
+                _state.update {
+                    it.copy(loading = false, busyLabel = null, error = e.message ?: "打开失败")
+                }
+                if (silent) {
+                    // 静默失败（上次的仓库已被删除）时清空，不打扰用户
+                    _state.update { it.copy(error = null) }
+                }
+            }
+        }
+    }
+
+    fun createRepo(name: String, template: ProjectTemplate = ProjectTemplate.EMPTY) {
+        val safe = name.trim().ifBlank { "my-project" }
+        val dir = File(engine.defaultWorkspace(), safe)
+        viewModelScope.launch {
+            _state.update { it.copy(loading = true, busyLabel = "正在创建项目…", error = null) }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    if (dir.exists() && dir.listFiles()?.isNotEmpty() == true && !engine.isRepository(dir.absolutePath)) {
+                        throw GitException("目录「$safe」已存在且不为空，换个名字或先清空")
+                    }
+                    dir.mkdirs()
+                    if (!engine.isRepository(dir.absolutePath) && !engine.init(dir.absolutePath)) {
+                        throw GitException("初始化仓库失败：${engine.lastError()}")
+                    }
+                    template.files(safe).forEach { (path, content) ->
+                        engine.writeFile(dir.absolutePath, path, content)
+                    }
+                    engine.status(dir.absolutePath).forEach { engine.stage(dir.absolutePath, it.path) }
+                    val (author, email) = settingsStore.identity(engine)
+                    runCatching {
+                        engine.commit(dir.absolutePath, "chore: 初始化 ${template.title} 项目骨架", author, email, false)
+                    }
+                    dir.absolutePath
+                }
+            }
+            result.onSuccess { path ->
+                _state.update { it.copy(loading = false, busyLabel = null) }
+                openRepo(path)
+                showMessage("已创建 ${File(path).name}（${template.title}）")
+            }.onFailure { e ->
+                _state.update {
+                    it.copy(loading = false, busyLabel = null, error = e.message ?: "创建失败")
+                }
+            }
+        }
+    }
+
+    fun cloneRepo(url: String, token: String, branch: String, name: String) {
+        if (url.isBlank()) {
+            _state.update { it.copy(error = "请先填写仓库地址") }
+            return
+        }
+        if (token.isBlank()) {
+            _state.update { it.copy(error = "公开仓库也建议填 Token，私有仓库必须填") }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(loading = true, busyLabel = "正在克隆…", error = null) }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val safeName = name.ifBlank {
+                        url.trimEnd('/').substringAfterLast('/').removeSuffix(".git").ifBlank { "repo" }
+                    }
+                    val dir = File(engine.defaultWorkspace(), safeName)
+                    val remote = settingsStore.current.remote.copy(url = url, token = token, branch = branch)
+                    val fetched = engine.clone(dir.absolutePath, remote, branch)
+                    dir.absolutePath to fetched
+                }
+            }
+            result.onSuccess { (path, fetched) ->
+                settingsStore.update {
+                    it.copy(remote = it.remote.copy(url = url, token = token, branch = branch))
+                }
+                _state.update { it.copy(loading = false, busyLabel = null) }
+                openRepo(path)
+                showMessage(
+                    if (fetched.upToDate) "仓库已就绪"
+                    else "克隆完成，收到 ${fetched.objectCount} 个对象"
+                )
+            }.onFailure { e ->
+                _state.update {
+                    it.copy(loading = false, busyLabel = null, error = e.message ?: "克隆失败")
+                }
+            }
+        }
+    }
+
+    fun refresh() {
+        val path = _state.value.repoPath
+        if (path.isEmpty()) return
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    Loaded(
+                        path,
+                        engine.status(path),
+                        engine.log(path, "HEAD", 200),
+                        engine.branches(path),
+                        engine.currentBranch(path),
+                        engine.files(path),
+                        engine.commitCount(path)
+                    )
+                }
+            }
+            result.onSuccess { loaded ->
+                _state.update {
+                    it.copy(
+                        changes = loaded.changes,
+                        commits = loaded.commits,
+                        branches = loaded.branches,
+                        branch = loaded.branch,
+                        files = loaded.files,
+                        commitCount = loaded.count,
+                        loading = false
+                    )
+                }
+                workspaceStore.touch(path, loaded.branch, loaded.count)
+            }.onFailure { e ->
+                _state.update { it.copy(error = e.message ?: "刷新失败", loading = false) }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 变更
+    // ------------------------------------------------------------------
+
+    fun stage(path: String) = simpleAction("已暂存") { engine.stage(repo(), path) }
+    fun unstage(path: String) = simpleAction("已取消暂存") { engine.unstage(repo(), path) }
+    fun discard(path: String) = simpleAction("已还原文件") { engine.discard(repo(), path) }
+
+    fun stageAll() = simpleAction("已全部暂存") {
+        engine.status(repo()).forEach { engine.stage(repo(), it.path) }
+    }
+
+    fun loadDiff(path: String, staged: Boolean) {
+        val key = diffKey(path, staged)
+        if (_state.value.diffs.containsKey(key)) return
+        viewModelScope.launch {
+            val text = withContext(Dispatchers.IO) {
+                runCatching { engine.diff(repo(), path, staged) }.getOrDefault("")
+            }
+            _state.update { it.copy(diffs = it.diffs + (key to text)) }
+        }
+    }
+
+    fun commit(message: String, amend: Boolean) {
+        if (_state.value.stagedCount == 0) {
+            _state.update { it.copy(error = "暂存区为空，先暂存要提交的文件") }
+            return
+        }
+        val (author, email) = settingsStore.identity(engine)
+        viewModelScope.launch {
+            _state.update { it.copy(loading = true, busyLabel = "正在提交…") }
+            val result = withContext(Dispatchers.IO) {
+                runCatching { engine.commit(repo(), message, author, email, amend) }
+            }
+            result.onSuccess { sha ->
+                _state.update { it.copy(loading = false, busyLabel = null) }
+                refresh()
+                showMessage("已提交 ${sha.take(7)}")
+                if (settingsStore.current.autoSave) {
+                    autoSnapshot("提交前自动备份")
+                }
+            }.onFailure { e ->
+                _state.update {
+                    it.copy(loading = false, busyLabel = null, error = e.message ?: "提交失败")
+                }
+            }
+        }
+    }
+
+    fun createTag(name: String, message: String) = simpleAction("已创建标签 $name") {
+        engine.createTag(repo(), name, message.ifBlank { null })
+    }
+
+    fun stash() = simpleAction("已收起当前修改") {
+        engine.stash(repo(), "自动 stash")
+    }
+
+    fun stashPop() = simpleAction("已恢复 stash") {
+        engine.stashPop(repo())
+    }
+
+    // ------------------------------------------------------------------
+    // 分支
+    // ------------------------------------------------------------------
+
+    fun createBranch(name: String) = simpleAction("已创建分支 $name") {
+        engine.createBranch(repo(), name)
+    }
+
+    fun switchBranch(name: String) = simpleAction("已切换到 $name") {
+        // 切分支会改写工作区，先留一份快照再动
+        runCatching {
+            snapshotStore.create(
+                File(repo()), "切换分支前自动备份", commitCount = engine.commitCount(repo()),
+                branch = _state.value.branch
+            )
+            snapshotStore.prune(settingsStore.current.backupRetention)
+        }
+        engine.checkout(repo(), name)
+    }
+
+    fun deleteBranch(name: String) = simpleAction("已删除分支 $name") {
+        engine.deleteBranch(repo(), name)
+    }
+
+    // ------------------------------------------------------------------
+    // 远端
+    // ------------------------------------------------------------------
+
+    fun push() {
+        val current = _state.value
+        val remote = settingsStore.current.remote
+        if (remote.url.isBlank()) {
+            _state.update { it.copy(error = "先在设置里配置仓库地址与 Token") }
+            return
+        }
+        if (current.commitCount == 0) {
+            _state.update { it.copy(error = "还没有提交，无法推送") }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(loading = true, busyLabel = "正在推送…") }
+            val result = withContext(Dispatchers.IO) {
+                runCatching { engine.push(repo(), remote, current.branch) }
+            }
+            result.onSuccess { msg ->
+                _state.update { it.copy(loading = false, busyLabel = null) }
+                showMessage(msg)
+                refresh()
+            }.onFailure { e ->
+                _state.update {
+                    it.copy(loading = false, busyLabel = null, error = e.message ?: "推送失败")
+                }
+            }
+        }
+    }
+
+    fun pull() {
+        val remote = settingsStore.current.remote
+        if (remote.url.isBlank()) {
+            _state.update { it.copy(error = "先在设置里配置仓库地址与 Token") }
+            return
+        }
+        val branch = _state.value.branch.ifBlank { remote.branch.ifBlank { "main" } }
+        viewModelScope.launch {
+            _state.update { it.copy(loading = true, busyLabel = "正在拉取…") }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    runCatching {
+                        snapshotStore.create(
+                            File(repo()), "拉取前自动备份", commitCount = engine.commitCount(repo()),
+                            branch = branch
+                        )
+                        snapshotStore.prune(settingsStore.current.backupRetention)
+                    }
+                    engine.fetch(repo(), remote, branch)
+                }
+            }
+            result.onSuccess { fetched ->
+                _state.update { it.copy(loading = false, busyLabel = null) }
+                showMessage(if (fetched.upToDate) "已是最新" else "已更新到 ${fetched.sha.take(7)}")
+                refresh()
+            }.onFailure { e ->
+                _state.update {
+                    it.copy(loading = false, busyLabel = null, error = e.message ?: "拉取失败")
+                }
+            }
+        }
+    }
+
+    fun testConnection() {
+        val remote = settingsStore.current.remote
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { engine.testConnection(remote) }
+            }
+            result.onSuccess { showMessage(it) }
+                .onFailure { _state.update { s -> s.copy(error = it.message ?: "连接失败") } }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 编辑器
+    // ------------------------------------------------------------------
+
+    fun saveNewFile(path: String) {
+        val clean = path.trim().trimStart('/')
+        if (clean.isEmpty()) return
+        if (repo().isEmpty()) return
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { engine.writeFile(repo(), clean, "") }
+            }
+            result.onSuccess {
+                showMessage("已创建 $clean")
+                refresh()
+                openFile(clean)
+            }.onFailure { e ->
+                _state.update { it.copy(error = e.message ?: "创建文件失败") }
+            }
+        }
+    }
+
+    fun openFile(path: String) {
+        val existing = _state.value.tabs.firstOrNull { it.path == path }
+        if (existing != null) {
+            _state.update { it.copy(activePath = path) }
+            return
+        }
+        viewModelScope.launch {
+            val text = withContext(Dispatchers.IO) {
+                runCatching { engine.readWorkingFile(repo(), path) }.getOrDefault("")
+            }
+            _state.update {
+                it.copy(
+                    tabs = it.tabs + EditorTab(path, text, text),
+                    activePath = path
+                )
+            }
+        }
+    }
+
+    fun updateActiveText(text: String) {
+        val path = _state.value.activePath ?: return
+        _state.update { s ->
+            s.copy(tabs = s.tabs.map { if (it.path == path) it.copy(text = text) else it })
+        }
+    }
+
+    fun saveActive(silent: Boolean = false): Boolean {
+        val s = _state.value
+        val path = s.activePath ?: return false
+        val tab = s.tabs.firstOrNull { it.path == path } ?: return false
+        return runCatching {
+            engine.writeFile(repo(), path, tab.text)
+            _state.update { st ->
+                st.copy(
+                    tabs = st.tabs.map {
+                        if (it.path == path) it.copy(original = it.text) else it
+                    },
+                    files = engine.files(repo())
+                )
+            }
+            if (!silent) showMessage("已保存 ${tab.name}")
+            refresh()
+            true
+        }.getOrElse { e ->
+            _state.update { it.copy(error = e.message ?: "保存失败") }
+            false
+        }
+    }
+
+    fun closeTab(path: String) {
+        _state.update { s ->
+            val remaining = s.tabs.filterNot { it.path == path }
+            s.copy(
+                tabs = remaining,
+                activePath = if (s.activePath == path) remaining.lastOrNull()?.path else s.activePath
+            )
+        }
+    }
+
+    fun selectTab(path: String) {
+        _state.update { it.copy(activePath = path) }
+    }
+
+    fun loadFileHistory(path: String) {
+        viewModelScope.launch {
+            val history = withContext(Dispatchers.IO) {
+                runCatching { engine.fileHistory(repo(), path) }.getOrDefault(emptyList())
+            }
+            _state.update { it.copy(fileHistory = history) }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 快照
+    // ------------------------------------------------------------------
+
+    fun createSnapshot(label: String) {
+        val path = _state.value.repoPath
+        if (path.isEmpty()) return
+        viewModelScope.launch {
+            _state.update { it.copy(loading = true, busyLabel = "正在打包快照…") }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    snapshotStore.create(
+                        File(path),
+                        label,
+                        commitCount = engine.commitCount(path),
+                        branch = _state.value.branch,
+                        headSha = engine.headSha(path)
+                    )
+                }
+            }
+            result.onSuccess { meta ->
+                val cfg = settingsStore.current
+                snapshotStore.prune(cfg.backupRetention, keepDays = cfg.backupKeepDays)
+                _state.update {
+                    it.copy(loading = false, busyLabel = null, snapshots = snapshotStore.list())
+                }
+                showMessage("快照已保存（${meta.fileCount} 个文件）")
+            }.onFailure { e ->
+                _state.update {
+                    it.copy(loading = false, busyLabel = null, error = e.message ?: "备份失败")
+                }
+            }
+        }
+    }
+
+    private fun autoSnapshot(label: String) {
+        val path = _state.value.repoPath
+        if (path.isEmpty()) return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    snapshotStore.create(
+                        File(path), label,
+                        commitCount = engine.commitCount(path),
+                        branch = _state.value.branch,
+                        headSha = engine.headSha(path)
+                    )
+                    val cfg = settingsStore.current
+                    snapshotStore.prune(cfg.backupRetention, keepDays = cfg.backupKeepDays)
+                }
+            }
+            refreshSnapshots()
+        }
+    }
+
+    fun restoreSnapshot(meta: SnapshotMeta) {
+        val path = _state.value.repoPath
+        if (path.isEmpty()) return
+        viewModelScope.launch {
+            _state.update { it.copy(loading = true, busyLabel = "正在恢复快照…") }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    snapshotStore.create(
+                        File(path), "恢复前自动备份",
+                        note = "恢复 ${meta.label} 之前的现场",
+                        commitCount = engine.commitCount(path),
+                        branch = _state.value.branch,
+                        headSha = engine.headSha(path)
+                    )
+                    snapshotStore.restore(meta, File(path))
+                }
+            }
+            result.onSuccess {
+                _state.update { it.copy(loading = false, busyLabel = null, tabs = emptyList(), activePath = null) }
+                refresh()
+                showMessage("已恢复到「${meta.label}」")
+            }.onFailure { e ->
+                _state.update {
+                    it.copy(loading = false, busyLabel = null, error = e.message ?: "恢复失败")
+                }
+            }
+        }
+    }
+
+    /** 打开仓库时的兜底备份：有提交、且距上次备份超过 6 小时才做，避免刷屏 */
+    private fun maybeAutoSnapshot(path: String, branch: String, count: Int) {
+        if (count == 0) return
+        val last = snapshotStore.list().firstOrNull()?.createdAt ?: 0L
+        if (System.currentTimeMillis() - last < 6 * 3600 * 1000L) return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    snapshotStore.create(File(path), "打开仓库时自动备份", commitCount = count, branch = branch)
+                    snapshotStore.prune(settingsStore.current.backupRetention)
+                }
+            }
+            _state.update { it.copy(snapshots = snapshotStore.list()) }
+        }
+    }
+
+    fun verifyAllSnapshots() {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                val all = snapshotStore.list()
+                val broken = all.count { !snapshotStore.verify(it) }
+                all.size to broken
+            }
+            val (total, broken) = result
+            showMessage(
+                if (total == 0) "还没有快照"
+                else if (broken == 0) "$total 个快照全部校验通过"
+                else "$total 个快照中有 $broken 个损坏"
+            )
+        }
+    }
+
+    fun deleteSnapshot(meta: SnapshotMeta) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { snapshotStore.delete(meta.id) }
+            refreshSnapshots()
+        }
+    }
+
+    fun exportSnapshot(uri: Uri) {
+        val latest = _state.value.snapshots.firstOrNull()
+            ?: return
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val resolver = getApplication<Application>().contentResolver
+                    val input = File(getApplication<Application>().filesDir, "snapshots/${latest.id}.zip")
+                    resolver.openOutputStream(uri)?.use { out ->
+                        input.inputStream().use { it.copyTo(out) }
+                    } ?: throw GitException("无法写入目标文件")
+                }
+            }
+            result.onSuccess { showMessage("已导出 ${latest.label}") }
+                .onFailure { _state.update { s -> s.copy(error = it.message ?: "导出失败") } }
+        }
+    }
+
+    fun importSnapshot(uri: Uri) {
+        val path = _state.value.repoPath
+        if (path.isEmpty()) return
+        viewModelScope.launch {
+            _state.update { it.copy(loading = true, busyLabel = "正在导入备份…") }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val cache = File(getApplication<Application>().cacheDir, "import-${System.currentTimeMillis()}.zip")
+                    getApplication<Application>().contentResolver.openInputStream(uri)?.use { input ->
+                        cache.outputStream().use { output -> input.copyTo(output) }
+                    } ?: throw GitException("无法读取所选文件")
+                    snapshotStore.importZip(cache, File(path))
+                }
+            }
+            result.onSuccess {
+                _state.update { it.copy(loading = false, busyLabel = null) }
+                refreshSnapshots()
+                showMessage("备份已导入")
+            }.onFailure { e ->
+                _state.update {
+                    it.copy(loading = false, busyLabel = null, error = e.message ?: "导入失败")
+                }
+            }
+        }
+    }
+
+
+    // ------------------------------------------------------------------
+    // 备份增强
+    // ------------------------------------------------------------------
+
+    private fun refreshSnapshots() {
+        val stats = snapshotStore.stats()
+        _state.update {
+            it.copy(
+                snapshots = snapshotStore.list(),
+                snapshotBytes = stats.totalBytes,
+                snapshotLatest = stats.latestAt
+            )
+        }
+    }
+
+    /**
+     * 自动备份：每 60 秒醒一次，满足「开关开启 + 距上次到间隔 + 内容确实变了」才落盘，
+     * 避免空转把磁盘塞满。
+     */
+    private fun startAutoBackupLoop() {
+        viewModelScope.launch {
+            while (true) {
+                delay(60_000)
+                val cfg = settingsStore.current
+                if (!cfg.autoBackup) continue
+                val snapshot = _state.value
+                if (!snapshot.hasRepo) continue
+                val interval = cfg.autoBackupMinutes.coerceAtLeast(1) * 60_000L
+                if (System.currentTimeMillis() - lastAutoBackupAt < interval) continue
+                if (snapshot.changes.isEmpty() && snapshot.commitCount == lastAutoCommitCount) continue
+
+                lastAutoBackupAt = System.currentTimeMillis()
+                lastAutoCommitCount = snapshot.commitCount
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        snapshotStore.create(
+                            File(snapshot.repoPath),
+                            "自动备份",
+                            note = "间隔 ${cfg.autoBackupMinutes} 分钟",
+                            commitCount = snapshot.commitCount,
+                            branch = snapshot.branch,
+                            headSha = engine.headSha(snapshot.repoPath)
+                        )
+                        snapshotStore.prune(
+                            cfg.backupRetention,
+                            keepDays = cfg.backupKeepDays
+                        )
+                    }
+                }
+                refreshSnapshots()
+            }
+        }
+    }
+
+    fun verifySnapshot(meta: SnapshotMeta) {
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) { snapshotStore.verify(meta) }
+            showMessage(if (ok) "「${meta.label}」完整性正常" else "「${meta.label}」校验失败，文件可能已损坏")
+        }
+    }
+
+    fun exportAllSnapshots(uri: Uri) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val cache = File(getApplication<Application>().cacheDir, "all-snapshots.zip")
+                    snapshotStore.exportAll(cache)
+                    getApplication<Application>().contentResolver.openOutputStream(uri)?.use { out ->
+                        cache.inputStream().use { it.copyTo(out) }
+                    } ?: throw GitException("无法写入目标文件")
+                }
+            }
+            result.onSuccess { showMessage("全部快照已导出") }
+                .onFailure { _state.update { s -> s.copy(error = it.message ?: "导出失败") } }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // AI
+    // ------------------------------------------------------------------
+
+    fun setCommitDraft(text: String) {
+        _state.update { it.copy(commitDraft = text) }
+    }
+
+    /** 变更页的「AI 写提交信息」：只读暂存区，不替用户提交 */
+    fun aiGenerateCommitMessage() {
+        val snapshot = _state.value
+        if (!snapshot.hasRepo) return
+        viewModelScope.launch {
+            _state.update { it.copy(aiBusy = true) }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val staged = snapshot.changes.filter { it.isStaged }
+                    val target = if (staged.isNotEmpty()) staged else snapshot.changes
+                    val diff = target.take(6).joinToString("\n") { change ->
+                        runCatching { engine.diff(snapshot.repoPath, change.path, change.isStaged) }
+                            .getOrDefault("")
+                    }
+                    ai.commitMessage(
+                        settingsStore.current.ai,
+                        diff,
+                        target.map { it.path },
+                        snapshot.branch
+                    )
+                }
+            }
+            result.onSuccess { text ->
+                _state.update {
+                    it.copy(aiBusy = false, commitDraft = text, message = "提交信息已生成，可继续修改")
+                }
+            }.onFailure { e ->
+                _state.update { it.copy(aiBusy = false, error = e.message ?: "生成失败") }
+            }
+        }
+    }
+
+    fun aiQuick(action: AiAction) {
+        val snapshot = _state.value
+        if (!snapshot.hasRepo && action != AiAction.README) {
+            _state.update { it.copy(aiMessages = it.aiMessages + AiBubble("assistant", "先打开一个仓库，我才有代码可看。")) }
+            return
+        }
+        viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    aiBusy = true,
+                    aiMessages = it.aiMessages + AiBubble("user", action.title, action.title)
+                )
+            }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val cfg = settingsStore.current.ai
+                    when (action) {
+                        AiAction.COMMIT -> {
+                            val staged = snapshot.changes.filter { it.isStaged }
+                            val target = if (staged.isNotEmpty()) staged else snapshot.changes
+                            val diff = target.take(6).joinToString("\n") { change ->
+                                runCatching { engine.diff(snapshot.repoPath, change.path, change.isStaged) }
+                                    .getOrDefault("")
+                            }
+                            ai.commitMessage(cfg, diff, target.map { it.path }, snapshot.branch)
+                        }
+                        AiAction.EXPLAIN -> {
+                            val tab = snapshot.tabs.firstOrNull { it.path == snapshot.activePath }
+                            if (tab == null) "还没有打开文件。去「编辑」页点开一个文件，我再解释。"
+                            else {
+                                val lang = com.gitstudio.editor.editor.LanguageRegistry
+                                    .displayName(tab.path)
+                                ai.explain(cfg, tab.text, tab.path, lang)
+                            }
+                        }
+                        AiAction.REVIEW -> {
+                            val staged = snapshot.changes.filter { it.isStaged }
+                            val target = if (staged.isNotEmpty()) staged else snapshot.changes
+                            val diff = target.take(8).joinToString("\n") { change ->
+                                runCatching { engine.diff(snapshot.repoPath, change.path, change.isStaged) }
+                                    .getOrDefault("")
+                            }
+                            ai.review(cfg, diff, target.map { it.path })
+                        }
+                        AiAction.README -> {
+                            val files = snapshot.files.map { it.path }
+                            ai.readme(cfg, snapshot.repoName.ifBlank { "my-project" }, files)
+                        }
+                    }
+                }
+            }
+            result.onSuccess { text ->
+                _state.update {
+                    val extra = if (action == AiAction.COMMIT && text.isNotBlank())
+                        it.copy(commitDraft = text) else it
+                    extra.copy(
+                        aiBusy = false,
+                        aiMessages = it.aiMessages + AiBubble("assistant", text, action.title)
+                    )
+                }
+            }.onFailure { e ->
+                _state.update {
+                    it.copy(
+                        aiBusy = false,
+                        error = e.message ?: "请求失败"
+                    )
+                }
+            }
+        }
+    }
+
+    fun aiSend(input: String) {
+        val text = input.trim()
+        if (text.isEmpty()) return
+        val history = _state.value.aiMessages
+        viewModelScope.launch {
+            _state.update {
+                it.copy(aiBusy = true, aiMessages = it.aiMessages + AiBubble("user", text))
+            }
+            val result = withContext(Dispatchers.IO) {
+                runCatching { ai.chat(settingsStore.current.ai, history, text) }
+            }
+            result.onSuccess { reply ->
+                _state.update {
+                    it.copy(aiBusy = false, aiMessages = it.aiMessages + AiBubble("assistant", reply))
+                }
+            }.onFailure { e ->
+                _state.update {
+                    it.copy(
+                        aiBusy = false,
+                        aiMessages = it.aiMessages +
+                            AiBubble("assistant", "这次没接通：${e.message ?: "未知错误"}")
+                    )
+                }
+            }
+        }
+    }
+
+    fun aiClear() {
+        _state.update { it.copy(aiMessages = emptyList()) }
+    }
+
+    /** 设置页的「测试 AI」 */
+    fun testAi() {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { ai.test(settingsStore.current.ai) }
+            }
+            result.onSuccess { showMessage("连接正常：${it.take(20)}") }
+                .onFailure { _state.update { s -> s.copy(error = it.message ?: "连接失败") } }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 设置
+    // ------------------------------------------------------------------
+
+    fun updateSettings(transform: (AppSettings) -> AppSettings) {
+        settingsStore.update(transform)
+    }
+
+    fun saveRemote(remote: RemoteConfig) {
+        settingsStore.update { it.copy(remote = remote) }
+        showMessage("远端配置已保存")
+    }
+
+    fun removeRecent(path: String) {
+        workspaceStore.remove(path)
+        _state.update { it.copy(recents = workspaceStore.list()) }
+    }
+
+    // ------------------------------------------------------------------
+    // 工具
+    // ------------------------------------------------------------------
+
+    private fun repo(): String = _state.value.repoPath
+
+    private fun simpleAction(success: String, block: () -> Unit) {
+        if (repo().isEmpty()) return
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { block() } }
+            result.onSuccess {
+                showMessage(success)
+                refresh()
+            }.onFailure { e ->
+                _state.update { it.copy(error = e.message ?: "操作失败") }
+            }
+        }
+    }
+
+    fun showMessage(text: String) {
+        _state.update { it.copy(message = text) }
+    }
+
+    fun consumeMessage() {
+        _state.update { it.copy(message = null) }
+    }
+
+    fun consumeError() {
+        _state.update { it.copy(error = null) }
+    }
+
+    private fun diffKey(path: String, staged: Boolean) = "$path|$staged"
+
+    private data class Loaded(
+        val path: String,
+        val changes: List<FileChange>,
+        val commits: List<CommitInfo>,
+        val branches: List<BranchInfo>,
+        val branch: String,
+        val files: List<FileNode>,
+        val count: Int
+    )
+}

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="background">#F5F7F9</color>
+    <color name="surface">#FDFDFE</color>
+    <color name="primary">#4E7093</color>
+    <color name="ic_background">#E6EDF4</color>
+</resources>

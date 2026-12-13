@@ -1,0 +1,740 @@
+package com.gitstudio.editor.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.AccountTree
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ArrowDownward
+import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.CloudDownload
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Insights
+import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Sell
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.gitstudio.editor.MainViewModel
+import com.gitstudio.editor.UiState
+import com.gitstudio.editor.data.CommitInfo
+import com.gitstudio.editor.data.ProjectTemplate
+import com.gitstudio.editor.data.RepoSummary
+import com.gitstudio.editor.ui.components.MetricTile
+import com.gitstudio.editor.ui.components.Pill
+import com.gitstudio.editor.ui.components.SectionCard
+import com.gitstudio.editor.ui.theme.GitTheme
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun RepoScreen(
+    vm: MainViewModel,
+    state: UiState,
+    onOpenSettings: () -> Unit,
+    onOpenStats: () -> Unit,
+    onOpenBranches: () -> Unit,
+    onOpenSnapshots: () -> Unit,
+    onGoChanges: () -> Unit,
+    onOpenAi: () -> Unit = {}
+) {
+    if (!state.hasRepo) {
+        WelcomeScreen(vm, state)
+        return
+    }
+
+    val palette = GitTheme.palette
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.background),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            HeaderCard(state, vm)
+        }
+
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                MetricTile(
+                    value = state.commitCount.toString(),
+                    label = "提交",
+                    modifier = Modifier.weight(1f)
+                )
+                MetricTile(
+                    value = state.branches.size.toString(),
+                    label = "分支",
+                    modifier = Modifier.weight(1f)
+                )
+                MetricTile(
+                    value = state.changedCount.toString(),
+                    label = "待处理",
+                    modifier = Modifier.weight(1f),
+                    tint = if (state.changedCount > 0) palette.warning else palette.text
+                )
+            }
+        }
+
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(palette.surface, RoundedCornerShape(16.dp))
+                    .border(1.dp, palette.divider.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+                    .clickable { onOpenAi() }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    Modifier
+                        .size(30.dp)
+                        .background(palette.primarySoft, RoundedCornerShape(10.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Outlined.AutoAwesome,
+                        null,
+                        tint = palette.primaryDeep,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("助手", style = MaterialTheme.typography.titleSmall, color = palette.text)
+                    Text(
+                        "起草提交信息 · 解读文件 · 检查改动",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textTertiary
+                    )
+                }
+                Pill("内置", palette.secondary, palette.secondarySoft)
+            }
+        }
+
+        item {
+            QuickActions(
+                state = state,
+                onStageAll = { vm.stageAll() },
+                onStash = { vm.stash() },
+                onStashPop = { vm.stashPop() },
+                onTag = { vm.createTag("v" + dateStamp(), "") },
+                onBranches = onOpenBranches,
+                onStats = onOpenStats,
+                onSnapshots = onOpenSnapshots
+            )
+        }
+
+        item {
+            SectionCard(
+                title = "最近提交",
+                subtitle = if (state.commits.isEmpty()) "还没有提交" else "点击查看详情",
+                trailing = {
+                    TextButton(onClick = onGoChanges) { Text("去提交") }
+                }
+            ) {
+                if (state.commits.isEmpty()) {
+                    Column {
+                        Text(
+                            "这个仓库还没有任何提交。编辑文件后，到「更改」页暂存并提交。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textSecondary
+                        )
+                    }
+                } else {
+                    Column {
+                        state.commits.take(6).forEachIndexed { index, commit ->
+                            CommitRow(commit)
+                            if (index != state.commits.take(6).lastIndex) {
+                                Spacer(Modifier.height(6.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            SectionCard(
+                title = "最近打开",
+                subtitle = "多仓库工作区，点击切换"
+            ) {
+                if (state.recents.isEmpty()) {
+                    Text(
+                        "新建或克隆一个仓库后会出现在这里。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textTertiary
+                    )
+                } else {
+                    Column {
+                        state.recents.forEach { recent ->
+                            RecentRow(
+                                recent = recent,
+                                active = recent.path == state.repoPath,
+                                onOpen = { vm.openRepo(recent.path) },
+                                onRemove = { vm.removeRecent(recent.path) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item { Spacer(Modifier.height(24.dp)) }
+    }
+}
+
+@Composable
+private fun HeaderCard(state: UiState, vm: MainViewModel) {
+    val palette = GitTheme.palette
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                androidx.compose.ui.graphics.Brush.linearGradient(
+                    listOf(
+                        palette.primarySoft,
+                        palette.surface,
+                        palette.accentSoft.copy(alpha = 0.55f)
+                    )
+                ),
+                RoundedCornerShape(22.dp)
+            )
+            .border(1.dp, palette.divider.copy(alpha = 0.5f), RoundedCornerShape(22.dp))
+            .padding(18.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .background(palette.primary, RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Outlined.Inventory2,
+                    contentDescription = null,
+                    tint = androidx.compose.ui.graphics.Color.White,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    state.repoName,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = palette.text
+                )
+                Text(
+                    state.repoPath,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textTertiary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Pill(
+                text = state.branch,
+                color = palette.primaryDeep,
+                background = palette.surface.copy(alpha = 0.85f)
+            )
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = { vm.push() },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = palette.primary,
+                    contentColor = androidx.compose.ui.graphics.Color.White
+                ),
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+            ) {
+                Icon(Icons.Outlined.ArrowUpward, null, Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("推送", fontSize = 13.sp)
+            }
+            OutlinedButton(
+                onClick = { vm.pull() },
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+            ) {
+                Icon(Icons.Outlined.ArrowDownward, null, Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("拉取", fontSize = 13.sp)
+            }
+            OutlinedButton(
+                onClick = { vm.refresh() },
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Icon(Icons.Outlined.Refresh, null, Modifier.size(16.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickActions(
+    state: UiState,
+    onStageAll: () -> Unit,
+    onStash: () -> Unit,
+    onStashPop: () -> Unit,
+    onTag: () -> Unit,
+    onBranches: () -> Unit,
+    onStats: () -> Unit,
+    onSnapshots: () -> Unit
+) {
+    val palette = GitTheme.palette
+    data class Quick(
+        val label: String,
+        val icon: androidx.compose.ui.graphics.vector.ImageVector,
+        val tint: androidx.compose.ui.graphics.Color,
+        val bg: androidx.compose.ui.graphics.Color,
+        val action: () -> Unit
+    )
+
+    val actions = listOf(
+        Quick("全部暂存", Icons.Outlined.Add, palette.primaryDeep, palette.primarySoft) { onStageAll() },
+        Quick("Stash", Icons.Outlined.Layers, palette.secondary, palette.secondarySoft) { onStash() },
+        Quick("恢复 Stash", Icons.Outlined.BookmarkBorder, palette.secondary, palette.secondarySoft) { onStashPop() },
+        Quick("打个标签", Icons.Outlined.Sell, palette.accent, palette.accentSoft) { onTag() },
+        Quick("分支管理", Icons.Outlined.AccountTree, palette.primaryDeep, palette.primarySoft) { onBranches() },
+        Quick("统计", Icons.Outlined.Insights, palette.secondary, palette.secondarySoft) { onStats() },
+        Quick("快照备份", Icons.Outlined.Inventory2, palette.accent, palette.accentSoft) { onSnapshots() }
+    )
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        actions.chunked(3).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { item ->
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .background(palette.surface, RoundedCornerShape(16.dp))
+                            .border(1.dp, palette.divider.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                            .clickable { item.action() }
+                            .padding(vertical = 12.dp, horizontal = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            Modifier
+                                .size(30.dp)
+                                .background(item.bg, RoundedCornerShape(10.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(item.icon, null, tint = item.tint, modifier = Modifier.size(17.dp))
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            item.label,
+                            fontSize = 10.5.sp,
+                            color = palette.textSecondary,
+                            maxLines = 1
+                        )
+                    }
+                }
+                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CommitRow(commit: CommitInfo) {
+    val palette = GitTheme.palette
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier
+                .size(8.dp)
+                .background(palette.secondary, CircleShape)
+        )
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                commit.summary.ifBlank { "(无提交信息)" },
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                "${commit.author} · ${formatTime(commit.timeSeconds)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.textTertiary
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(
+            commit.shortSha,
+            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+            fontSize = 11.sp,
+            color = palette.textTertiary
+        )
+    }
+}
+
+@Composable
+private fun RecentRow(
+    recent: RepoSummary,
+    active: Boolean,
+    onOpen: () -> Unit,
+    onRemove: () -> Unit
+) {
+    val palette = GitTheme.palette
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onOpen() }
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            Icons.Outlined.FolderOpen,
+            null,
+            tint = if (active) palette.primary else palette.textTertiary,
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                recent.name,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (active) palette.primary else palette.text
+            )
+            Text(
+                "${recent.branch} · ${recent.commitCount} 次提交",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.textTertiary
+            )
+        }
+        IconButton(onClick = onRemove, modifier = Modifier.size(34.dp)) {
+            Icon(
+                Icons.Outlined.Close,
+                null,
+                tint = palette.textTertiary,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun WelcomeScreen(vm: MainViewModel, state: UiState) {
+    val palette = GitTheme.palette
+    var showNew by remember { mutableStateOf(false) }
+    var showClone by remember { mutableStateOf(false) }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.background),
+        contentPadding = PaddingValues(20.dp)
+    ) {
+        item {
+            Spacer(Modifier.height(28.dp))
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(
+                        androidx.compose.ui.graphics.Brush.linearGradient(
+                            listOf(palette.primarySoft, palette.surface, palette.accentSoft.copy(alpha = 0.6f))
+                        ),
+                        RoundedCornerShape(24.dp)
+                    )
+                    .border(1.dp, palette.divider.copy(alpha = 0.45f), RoundedCornerShape(24.dp))
+                    .padding(20.dp)
+            ) {
+            Text(
+                "GitStudio",
+                style = MaterialTheme.typography.displaySmall,
+                color = palette.text
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "一个不刺眼的手机 Git 编辑器",
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.textSecondary
+            )
+            Spacer(Modifier.height(6.dp))
+            }
+            Spacer(Modifier.height(18.dp))
+        }
+
+        item {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(palette.surface, RoundedCornerShape(20.dp))
+                    .border(1.dp, palette.divider.copy(alpha = 0.6f), RoundedCornerShape(20.dp))
+                    .padding(20.dp)
+            ) {
+                Text("开始", style = MaterialTheme.typography.titleMedium, color = palette.text)
+                Spacer(Modifier.height(14.dp))
+                Button(
+                    onClick = { showNew = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.primary)
+                ) {
+                    Icon(Icons.Outlined.Add, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("新建本地仓库")
+                }
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = { showClone = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Outlined.CloudDownload, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("克隆 GitHub 仓库")
+                }
+            }
+        }
+
+        item {
+            Spacer(Modifier.height(20.dp))
+            SectionCard(title = "最近打开", subtitle = "本地仓库都会留在这一台设备上") {
+                if (state.recents.isEmpty()) {
+                    Text(
+                        "还没有记录。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textTertiary
+                    )
+                } else {
+                    Column {
+                        state.recents.forEach { recent ->
+                            RecentRow(
+                                recent = recent,
+                                active = false,
+                                onOpen = { vm.openRepo(recent.path) },
+                                onRemove = { vm.removeRecent(recent.path) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Spacer(Modifier.height(24.dp))
+            Text(
+                "本地 Git 内核由 C 实现：对象库、索引、提交、diff、pack 与 smart-http 协议。\nKotlin 负责界面与网络传输。",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.textTertiary
+            )
+        }
+    }
+
+    if (showNew) {
+        NewRepoDialog(
+            onDismiss = { showNew = false },
+            onConfirm = { name, template ->
+                showNew = false
+                vm.createRepo(name, template)
+            }
+        )
+    }
+    if (showClone) {
+        CloneDialog(
+            defaultBranch = "main",
+            onDismiss = { showClone = false },
+            onConfirm = { url, token, branch, name ->
+                showClone = false
+                vm.cloneRepo(url, token, branch, name)
+            }
+        )
+    }
+}
+
+@Composable
+fun NewRepoDialog(onDismiss: () -> Unit, onConfirm: (String, ProjectTemplate) -> Unit) {
+    val palette = GitTheme.palette
+    var name by remember { mutableStateOf("my-project") }
+    var template by remember { mutableStateOf(ProjectTemplate.EMPTY) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("新建项目") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("项目名称") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(14.dp))
+                Text("从模板开始", style = MaterialTheme.typography.labelMedium, color = palette.textSecondary)
+                Spacer(Modifier.height(8.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ProjectTemplate.entries.chunked(3).forEach { rowItems ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            rowItems.forEach { item ->
+                                val active = item == template
+                                Column(
+                                    Modifier
+                                        .weight(1f)
+                                        .background(
+                                            if (active) palette.primarySoft else palette.surfaceSunken,
+                                            RoundedCornerShape(10.dp)
+                                        )
+                                        .border(
+                                            1.dp,
+                                            if (active) palette.primary.copy(alpha = 0.5f) else palette.divider,
+                                            RoundedCornerShape(10.dp)
+                                        )
+                                        .clickable { template = item }
+                                        .padding(horizontal = 8.dp, vertical = 8.dp)
+                                ) {
+                                    Text(
+                                        item.title,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (active) palette.primaryDeep else palette.text,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        item.desc,
+                                        fontSize = 9.sp,
+                                        color = palette.textTertiary,
+                                        maxLines = 2
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "建好后会自动写入模板文件并做一次初始提交，位置在 projects/$name。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textTertiary
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(name, template) }) { Text("创建") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+    )
+}
+
+@Composable
+fun CloneDialog(
+    defaultBranch: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String, String, String, String) -> Unit
+) {
+    var url by remember { mutableStateOf("https://github.com/owner/repo.git") }
+    var token by remember { mutableStateOf("") }
+    var branch by remember { mutableStateOf(defaultBranch) }
+    var name by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("克隆 GitHub 仓库") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = { url = it },
+                    label = { Text("仓库地址") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = token,
+                    onValueChange = { token = it },
+                    label = { Text("Personal Access Token") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = branch,
+                        onValueChange = { branch = it },
+                        label = { Text("分支") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text("本地目录") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Token 只保存在本机加密存储中，权限建议只勾选 repo。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(url, token, branch, name) }) { Text("克隆") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+    )
+}
+
+private fun formatTime(seconds: Long): String {
+    if (seconds <= 0) return "未知时间"
+    val sdf = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+    return sdf.format(Date(seconds * 1000))
+}
+
+private fun dateStamp(): String =
+    SimpleDateFormat("yy.MM", Locale.getDefault()).format(Date())

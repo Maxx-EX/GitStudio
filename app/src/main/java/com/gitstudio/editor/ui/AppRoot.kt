@@ -1,0 +1,336 @@
+package com.gitstudio.editor.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Insights
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.gitstudio.editor.MainViewModel
+import com.gitstudio.editor.ui.components.Pill
+import com.gitstudio.editor.ui.screens.AiScreen
+import com.gitstudio.editor.ui.screens.BranchesScreen
+import com.gitstudio.editor.ui.screens.ChangesScreen
+import com.gitstudio.editor.ui.screens.EditorScreen
+import com.gitstudio.editor.ui.screens.HistoryScreen
+import com.gitstudio.editor.ui.screens.RepoScreen
+import com.gitstudio.editor.ui.screens.SettingsScreen
+import com.gitstudio.editor.ui.screens.SnapshotsScreen
+import com.gitstudio.editor.ui.screens.StatsScreen
+import com.gitstudio.editor.ui.theme.GitTheme
+
+private data class Tab(val id: String, val label: String, val icon: ImageVector)
+
+private val tabs = listOf(
+    Tab("repo", "仓库", Icons.Outlined.FolderOpen),
+    Tab("changes", "更改", Icons.Outlined.EditNote),
+    Tab("editor", "编辑", Icons.Outlined.Code),
+    Tab("history", "历史", Icons.Outlined.History),
+    Tab("snapshots", "备份", Icons.Outlined.CloudUpload)
+)
+
+@Composable
+fun AppRoot(vm: MainViewModel) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val palette = GitTheme.palette
+
+    var tab by rememberSaveable { mutableStateOf("repo") }
+    var overlay by remember { mutableStateOf<String?>(null) }
+    val snackbar = remember { SnackbarHostState() }
+
+    LaunchedEffect(state.message) {
+        state.message?.let {
+            snackbar.showSnackbar(it)
+            vm.consumeMessage()
+        }
+    }
+    LaunchedEffect(state.error) {
+        state.error?.let {
+            snackbar.showSnackbar(it)
+            vm.consumeError()
+        }
+    }
+
+    BackHandler(enabled = overlay != null) { overlay = null }
+
+    Scaffold(
+        containerColor = palette.background,
+        topBar = {
+            if (overlay != null) {
+                OverlayBar(
+                    title = when (overlay) {
+                        "settings" -> "设置"
+                        "stats" -> "统计"
+                        "branches" -> "分支"
+                        "ai" -> "助手"
+                        else -> ""
+                    },
+                    onBack = { overlay = null }
+                )
+            } else {
+                MainBar(
+                    repoName = if (state.hasRepo) state.repoName else "GitStudio",
+                    branch = state.branch,
+                    hasRepo = state.hasRepo,
+                    onSettings = { overlay = "settings" },
+                    onStats = { overlay = "stats" },
+                    onAi = { overlay = "ai" }
+                )
+            }
+        },
+        bottomBar = {
+            if (overlay == null) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = palette.surface,
+                        tonalElevation = 0.dp,
+                        shadowElevation = 8.dp
+                    ) {
+                        NavigationBar(
+                            containerColor = palette.surface,
+                            tonalElevation = 0.dp,
+                            modifier = Modifier.height(60.dp)
+                        ) {
+                    tabs.forEach { item ->
+                        NavigationBarItem(
+                            selected = tab == item.id,
+                            onClick = { tab = item.id },
+                            icon = {
+                                Icon(
+                                    item.icon,
+                                    item.label,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            },
+                            label = {
+                                Text(item.label, fontSize = 10.5.sp)
+                            },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = palette.primaryDeep,
+                                selectedTextColor = palette.primaryDeep,
+                                indicatorColor = palette.primarySoft,
+                                unselectedIconColor = palette.textTertiary,
+                                unselectedTextColor = palette.textTertiary
+                            )
+                        )
+                        }
+                        }
+                    }
+                }
+            }
+        },
+        snackbarHost = {
+            SnackbarHost(snackbar) { data ->
+                Box(
+                    Modifier
+                        .padding(12.dp)
+                        .background(palette.surfaceRaised, androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                ) {
+                    Text(
+                        data.visuals.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.text
+                    )
+                }
+            }
+        }
+    ) { padding ->
+        Box(
+            Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
+            when {
+                overlay == "settings" -> SettingsScreen(vm, settings)
+                overlay == "stats" -> StatsScreen(state)
+                overlay == "branches" -> BranchesScreen(vm, state)
+                overlay == "ai" -> AiScreen(vm, state, settings) { overlay = "settings" }
+                else -> when (tab) {
+                    "repo" -> RepoScreen(
+                        vm = vm,
+                        state = state,
+                        onOpenSettings = { overlay = "settings" },
+                        onOpenStats = { overlay = "stats" },
+                        onOpenBranches = { overlay = "branches" },
+                        onOpenSnapshots = { tab = "snapshots" },
+                        onGoChanges = { tab = "changes" },
+                        onOpenAi = { overlay = "ai" }
+                    )
+                    "changes" -> ChangesScreen(vm, state, settings.fontSize)
+                    "editor" -> EditorScreen(vm, state, settings)
+                    "history" -> HistoryScreen(vm, state)
+                    "snapshots" -> SnapshotsScreen(vm, state, settings.backupRetention)
+                }
+            }
+
+            if (state.loading) {
+                BusyOverlay(state.busyLabel ?: "处理中…")
+            }
+        }
+    }
+}
+
+@Composable
+private fun MainBar(
+    repoName: String,
+    branch: String,
+    hasRepo: Boolean,
+    onSettings: () -> Unit,
+    onStats: () -> Unit,
+    onAi: () -> Unit
+) {
+    val palette = GitTheme.palette
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(palette.background)
+            .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier
+                .size(26.dp)
+                .background(palette.primary, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                "G",
+                color = Color.White,
+                fontSize = 13.sp,
+                fontFamily = FontFamily.Monospace
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(
+            repoName,
+            style = MaterialTheme.typography.titleSmall,
+            color = palette.text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
+        )
+        if (hasRepo) {
+            Spacer(Modifier.width(8.dp))
+            Pill(branch, palette.primaryDeep, palette.primarySoft)
+        }
+        Spacer(Modifier.weight(1f))
+        IconButton(onClick = onAi) {
+            Icon(
+                Icons.Outlined.AutoAwesome,
+                "助手",
+                tint = palette.primaryDeep,
+                modifier = Modifier.size(19.dp)
+            )
+        }
+        IconButton(onClick = onStats, enabled = hasRepo) {
+            Icon(
+                Icons.Outlined.Insights,
+                "统计",
+                tint = if (hasRepo) palette.textSecondary else palette.textTertiary,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        IconButton(onClick = onSettings) {
+            Icon(
+                Icons.Outlined.Settings,
+                "设置",
+                tint = palette.textSecondary,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun OverlayBar(title: String, onBack: () -> Unit) {
+    val palette = GitTheme.palette
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(palette.background)
+            .padding(horizontal = 6.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(onClick = onBack) {
+            Icon(Icons.Outlined.ArrowBack, "返回", tint = palette.textSecondary)
+        }
+        Text(title, style = MaterialTheme.typography.titleMedium, color = palette.text)
+    }
+}
+
+@Composable
+private fun BusyOverlay(label: String) {
+    val palette = GitTheme.palette
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(palette.background.copy(alpha = 0.78f))
+            .clickable(enabled = false) {},
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            CircularProgressIndicator(
+                color = palette.primary,
+                strokeWidth = 2.5.dp,
+                modifier = Modifier.size(34.dp)
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(label, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+        }
+    }
+}

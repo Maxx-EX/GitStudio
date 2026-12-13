@@ -1,0 +1,372 @@
+package com.gitstudio.editor.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Save
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Undo
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.gitstudio.editor.MainViewModel
+import com.gitstudio.editor.UiState
+import com.gitstudio.editor.data.AppSettings
+import com.gitstudio.editor.editor.LanguageRegistry
+import com.gitstudio.editor.editor.SyntaxHighlighter
+import com.gitstudio.editor.ui.components.EmptyHint
+import com.gitstudio.editor.ui.theme.GitTheme
+import kotlinx.coroutines.delay
+
+@Composable
+fun EditorScreen(
+    vm: MainViewModel,
+    state: UiState,
+    settings: AppSettings
+) {
+    val palette = GitTheme.palette
+    if (!state.hasRepo) {
+        EmptyHint("还没有仓库", "先创建或克隆仓库，再来写代码", Modifier.fillMaxSize())
+        return
+    }
+
+    val activeTab = state.tabs.firstOrNull { it.path == state.activePath }
+
+    if (activeTab == null) {
+        FileBrowser(vm, state)
+        return
+    }
+
+    EditorPane(vm, state, activeTab.path, activeTab.text, activeTab.dirty, settings)
+}
+
+@Composable
+private fun FileBrowser(vm: MainViewModel, state: UiState) {
+    val palette = GitTheme.palette
+    var query by remember { mutableStateOf("") }
+    var showNew by remember { mutableStateOf(false) }
+
+    val files = remember(state.files, query) {
+        if (query.isBlank()) state.files
+        else state.files.filter { it.path.contains(query, ignoreCase = true) }
+    }
+
+    Column(Modifier.fillMaxSize().background(palette.background)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "文件",
+                style = MaterialTheme.typography.headlineSmall,
+                color = palette.text,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                "${state.files.size} 个",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.textTertiary
+            )
+            Spacer(Modifier.width(6.dp))
+            IconButton(onClick = { showNew = true }, modifier = Modifier.size(34.dp)) {
+                Icon(Icons.Outlined.Add, "新建文件", tint = palette.primary, modifier = Modifier.size(20.dp))
+            }
+        }
+
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = { Text("搜索文件") },
+            leadingIcon = { Icon(Icons.Outlined.Search, null, Modifier.size(18.dp)) },
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+        )
+
+        Spacer(Modifier.height(8.dp))
+
+        LazyColumn(
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+        ) {
+            items(files, key = { it.path }) { node ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { vm.openFile(node.path) }
+                        .padding(horizontal = 10.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Outlined.Description,
+                        null,
+                        tint = palette.textTertiary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            node.name,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (node.path.contains('/')) {
+                            Text(
+                                node.path.substringBeforeLast('/'),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.textTertiary,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    Text(
+                        formatSize(node.size),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textTertiary
+                    )
+                }
+            }
+            if (files.isEmpty()) {
+                item {
+                    EmptyHint("没有匹配的文件", "换个关键词试试，或新建一个文件")
+                }
+            }
+        }
+    }
+
+    if (showNew) {
+        var name by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showNew = false },
+            title = { Text("新建文件") },
+            text = {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("相对路径，例如 src/main.kt") },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val path = name.trim()
+                    if (path.isNotEmpty()) {
+                        vm.saveNewFile(path)
+                        showNew = false
+                    }
+                }) { Text("创建") }
+            },
+            dismissButton = { TextButton(onClick = { showNew = false }) { Text("取消") } }
+        )
+    }
+}
+
+private class CodeHighlight(
+    private val path: String,
+    private val dark: Boolean
+) : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        return TransformedText(
+            SyntaxHighlighter.highlight(text.text, path, dark),
+            OffsetMapping.Identity
+        )
+    }
+}
+
+@Composable
+private fun EditorPane(
+    vm: MainViewModel,
+    state: UiState,
+    path: String,
+    text: String,
+    dirty: Boolean,
+    settings: AppSettings
+) {
+    val palette = GitTheme.palette
+    val scroll = rememberScrollState()
+
+    LaunchedEffect(path, text) {
+        if (settings.autoSave && dirty) {
+            delay(settings.autoSaveDelayMs.toLong())
+            vm.saveActive(silent = true)
+        }
+    }
+
+    Column(Modifier.fillMaxSize().background(palette.surface)) {
+        // 标签栏
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(palette.surfaceRaised)
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            state.tabs.forEach { tab ->
+                val active = tab.path == path
+                Row(
+                    modifier = Modifier
+                        .padding(end = 6.dp)
+                        .background(
+                            if (active) palette.primarySoft else palette.surface,
+                            RoundedCornerShape(10.dp)
+                        )
+                        .clickable { vm.selectTab(tab.path) }
+                        .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        tab.name + if (tab.dirty) " •" else "",
+                        fontSize = 12.sp,
+                        color = if (active) palette.primaryDeep else palette.textSecondary,
+                        maxLines = 1
+                    )
+                    IconButton(
+                        onClick = { vm.closeTab(tab.path) },
+                        modifier = Modifier.size(26.dp)
+                    ) {
+                        Icon(
+                            Icons.Outlined.Close,
+                            null,
+                            tint = palette.textTertiary,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // 面包屑 + 操作
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(palette.surface)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = { vm.closeTab(path) }, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Outlined.ArrowBack, "返回", tint = palette.textSecondary, modifier = Modifier.size(18.dp))
+            }
+            Text(
+                path,
+                fontSize = 11.5.sp,
+                fontFamily = FontFamily.Monospace,
+                color = palette.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                LanguageRegistry.displayName(path),
+                fontSize = 10.5.sp,
+                color = palette.textTertiary
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                if (dirty) "未保存" else "已保存",
+                fontSize = 11.sp,
+                color = if (dirty) palette.warning else palette.textTertiary
+            )
+            IconButton(onClick = { vm.saveActive() }, modifier = Modifier.size(34.dp)) {
+                Icon(Icons.Outlined.Save, "保存", tint = palette.primary, modifier = Modifier.size(19.dp))
+            }
+        }
+
+        // 代码区
+        Row(
+            Modifier
+                .fillMaxSize()
+                .background(palette.surface)
+                .verticalScroll(scroll)
+                .padding(vertical = 8.dp)
+        ) {
+            if (settings.showLineNumbers) {
+                val lineCount = text.count { it == '\n' } + 1
+                Text(
+                    text = (1..lineCount).joinToString("\n"),
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = settings.fontSize.sp,
+                    lineHeight = (settings.fontSize + 6).sp,
+                    color = palette.textTertiary.copy(alpha = 0.65f),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                    modifier = Modifier
+                        .width(44.dp)
+                        .padding(end = 8.dp)
+                )
+            }
+
+            BasicTextField(
+                value = text,
+                onValueChange = { vm.updateActiveText(it) },
+                textStyle = TextStyle(
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = settings.fontSize.sp,
+                    lineHeight = (settings.fontSize + 6).sp,
+                    color = palette.text
+                ),
+                cursorBrush = SolidColor(palette.primary),
+                visualTransformation = CodeHighlight(path, palette.dark),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 12.dp)
+            )
+        }
+    }
+}
+
+private fun formatSize(bytes: Long): String = when {
+    bytes >= 1024 * 1024 -> "%.1f MB".format(bytes / 1024.0 / 1024.0)
+    bytes >= 1024 -> "${bytes / 1024} KB"
+    else -> "$bytes B"
+}

@@ -1,0 +1,314 @@
+package com.gitstudio.editor.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.RemoveCircleOutline
+import androidx.compose.material.icons.outlined.Restore
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.gitstudio.editor.data.FileChange
+import com.gitstudio.editor.ui.theme.GitTheme
+
+@Composable
+fun SectionCard(
+    title: String,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    content: @Composable () -> Unit
+) {
+    val palette = GitTheme.palette
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(palette.surface, RoundedCornerShape(18.dp))
+            .border(1.dp, palette.divider.copy(alpha = 0.6f), RoundedCornerShape(18.dp))
+            .padding(16.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = palette.text
+                )
+                if (subtitle != null) {
+                    Text(
+                        subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textTertiary
+                    )
+                }
+            }
+            trailing?.invoke()
+        }
+        Spacer(Modifier.height(10.dp))
+        content()
+    }
+}
+
+@Composable
+fun Pill(
+    text: String,
+    color: Color,
+    background: Color,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .background(background, RoundedCornerShape(8.dp))
+            .padding(horizontal = 8.dp, vertical = 3.dp)
+    ) {
+        Text(
+            text,
+            color = color,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+fun EmptyHint(
+    title: String,
+    description: String,
+    modifier: Modifier = Modifier
+) {
+    val palette = GitTheme.palette
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            Modifier
+                .size(44.dp)
+                .background(palette.surfaceSunken, CircleShape)
+        )
+        Spacer(Modifier.height(12.dp))
+        Text(title, style = MaterialTheme.typography.titleSmall, color = palette.textSecondary)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            description,
+            style = MaterialTheme.typography.bodySmall,
+            color = palette.textTertiary
+        )
+    }
+}
+
+@Composable
+fun MetricTile(
+    value: String,
+    label: String,
+    modifier: Modifier = Modifier,
+    tint: Color? = null
+) {
+    val palette = GitTheme.palette
+    Column(
+        modifier = modifier
+            .background(palette.surfaceSunken, RoundedCornerShape(14.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+    ) {
+        Text(
+            value,
+            fontSize = 20.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = tint ?: palette.text
+        )
+        Text(label, style = MaterialTheme.typography.bodySmall, color = palette.textTertiary)
+    }
+}
+
+@Composable
+fun FileChangeRow(
+    change: FileChange,
+    onClick: () -> Unit,
+    onStage: () -> Unit,
+    onUnstage: () -> Unit,
+    onDiscard: () -> Unit
+) {
+    val palette = GitTheme.palette
+    val (badgeColor, badgeBg) = when (change.badge) {
+        "A" -> palette.added to palette.addedBg
+        "D" -> palette.removed to palette.removedBg
+        "U" -> palette.accent to palette.accentSoft
+        else -> palette.warning to palette.warningBg
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() }
+            .padding(vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier
+                .size(26.dp)
+                .background(badgeBg, RoundedCornerShape(8.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                change.badge,
+                color = badgeColor,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+
+        Spacer(Modifier.width(12.dp))
+
+        Column(Modifier.weight(1f)) {
+            Text(
+                change.path,
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                change.label,
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.textTertiary
+            )
+        }
+
+        if (!change.isStaged) {
+            IconButton(onClick = onStage, modifier = Modifier.size(36.dp)) {
+                Icon(
+                    Icons.Outlined.Add,
+                    contentDescription = "暂存",
+                    tint = palette.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        } else {
+            IconButton(onClick = onUnstage, modifier = Modifier.size(36.dp)) {
+                Icon(
+                    Icons.Outlined.RemoveCircleOutline,
+                    contentDescription = "取消暂存",
+                    tint = palette.textSecondary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
+        if (!change.isUntracked) {
+            IconButton(onClick = onDiscard, modifier = Modifier.size(36.dp)) {
+                Icon(
+                    Icons.Outlined.Restore,
+                    contentDescription = "还原文件",
+                    tint = palette.textTertiary,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 统一 diff 渲染：按行着色，等宽字体，弱化头部信息。
+ */
+@Composable
+fun DiffView(
+    diff: String,
+    fontSize: Int = 12,
+    modifier: Modifier = Modifier
+) {
+    val palette = GitTheme.palette
+    val lines = diff.split('\n').ifEmpty { listOf("") }
+
+    if (diff.isBlank()) {
+        EmptyHint("没有差异", "文件内容与所选版本一致", modifier)
+        return
+    }
+
+    LazyColumn(modifier = modifier.fillMaxWidth()) {
+        items(lines) { line ->
+            val (bg, fg, weight) = when {
+                line.startsWith("@@") -> Triple(palette.surfaceSunken, palette.hunk, FontWeight.Medium)
+                line.startsWith("diff ") || line.startsWith("index ") ||
+                    line.startsWith("--- ") || line.startsWith("+++ ") ->
+                    Triple(Color.Transparent, palette.textTertiary, FontWeight.Normal)
+                line.startsWith("+") -> Triple(palette.addedBg, palette.added, FontWeight.Normal)
+                line.startsWith("-") -> Triple(palette.removedBg, palette.removed, FontWeight.Normal)
+                else -> Triple(Color.Transparent, palette.textSecondary, FontWeight.Normal)
+            }
+            Text(
+                text = if (line.isEmpty()) " " else line,
+                fontFamily = FontFamily.Monospace,
+                fontSize = fontSize.sp,
+                lineHeight = (fontSize + 5).sp,
+                color = fg,
+                fontWeight = weight,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(bg)
+                    .padding(horizontal = 10.dp, vertical = 1.dp)
+            )
+        }
+    }
+}
+
+@Composable
+fun DividerLine(modifier: Modifier = Modifier) {
+    val palette = GitTheme.palette
+    Box(
+        modifier
+            .fillMaxWidth()
+            .height(1.dp)
+            .background(palette.divider.copy(alpha = 0.7f))
+    )
+}
+
+@Composable
+fun HSpacer(width: Int) {
+    Spacer(Modifier.width(width.dp))
+}
+
+@Composable
+fun VSpacer(height: Int) {
+    Spacer(Modifier.height(height.dp))
+}
+
+@Composable
+fun TagRow(tags: List<Pair<String, Color>>) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        tags.forEach { (label, color) ->
+            Pill(label, color, color.copy(alpha = 0.12f))
+        }
+    }
+}
