@@ -188,6 +188,10 @@ char *gc_strfmt(const char *fmt, ...) {
 
 /* ------------------------------------------------------------------ */
 
+/* 大文件走 64KB 全缓冲，减少 init/rm 阶段大量小块 fread 的系统调用；
+ * 缓冲区必须在 fclose 之后释放，这里统一用 stack_ok 标记收尾。 */
+#define GC_IO_BUFSZ (64 * 1024)
+
 int gc_read_file(const char *path, gc_buf *out) {
     FILE *f = fopen(path, "rb");
     if (!f) return -1;
@@ -201,12 +205,20 @@ int gc_read_file(const char *path, gc_buf *out) {
         return -1;
     }
     rewind(f);
+    char *io = NULL;
+    if (size > (long) GC_IO_BUFSZ) {
+        io = (char *) malloc(GC_IO_BUFSZ);
+        if (io) setvbuf(f, io, _IOFBF, GC_IO_BUFSZ);
+    }
     if (buf_reserve(out, (size_t) size) != 0) {
         fclose(f);
+        free(io);
         return -1;
     }
-    size_t rd = fread(out->data + out->len, 1, (size_t) size, f);
+    size_t rd = 0;
+    if (size > 0) rd = fread(out->data + out->len, 1, (size_t) size, f);
     fclose(f);
+    free(io);
     out->len += rd;
     if (out->data) out->data[out->len] = '\0';
     return 0;
@@ -218,15 +230,23 @@ int gc_write_file(const char *path, const void *data, size_t len) {
         gc_set_error("无法写入文件: %s", path);
         return -1;
     }
+    char *io = NULL;
+    if (len > (size_t) GC_IO_BUFSZ) {
+        io = (char *) malloc(GC_IO_BUFSZ);
+        if (io) setvbuf(f, io, _IOFBF, GC_IO_BUFSZ);
+    }
     if (len && fwrite(data, 1, len, f) != len) {
         fclose(f);
+        free(io);
         gc_set_error("写入不完整: %s", path);
         return -1;
     }
     if (fclose(f) != 0) {
+        free(io);
         gc_set_error("关闭文件失败: %s", path);
         return -1;
     }
+    free(io);
     return 0;
 }
 

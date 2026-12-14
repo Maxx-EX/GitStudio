@@ -190,6 +190,9 @@ fun AiScreen(
                 .padding(horizontal = 16.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            if (!state.aiLastPrompt.isNullOrBlank() && !state.aiBusy) {
+                ActionChip("重试上一次") { vm.aiRetry() }
+            }
             AiAction.entries.forEach { action ->
                 ActionChip(action.title) { vm.aiQuick(action) }
             }

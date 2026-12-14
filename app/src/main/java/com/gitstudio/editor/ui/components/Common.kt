@@ -9,6 +9,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -38,14 +39,61 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gitstudio.editor.data.FileChange
 import com.gitstudio.editor.ui.theme.GitTheme
+
+/**
+ * 液态玻璃面板：浅色情况下用「上亮下淡」的竖向渐变模拟玻璃折射，
+ * 顶部一条高光描边，底部一圈极淡阴影，让浮层从背景里轻轻托起来。
+ */
+@Composable
+fun GlassPanel(
+    modifier: Modifier = Modifier,
+    corner: Dp = 22.dp,
+    tint: Color? = null,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val palette = GitTheme.palette
+    val shape = RoundedCornerShape(corner)
+    val base = tint ?: palette.surfaceRaised
+    val light = palette.background.luminance() < 0.4f
+    Box(
+        modifier = modifier
+            .shadow(
+                elevation = 10.dp,
+                shape = shape,
+                ambientColor = Color.Black.copy(alpha = 0.12f),
+                spotColor = Color.Black.copy(alpha = 0.12f)
+            )
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        base.copy(alpha = if (light) 0.92f else 0.95f),
+                        base.copy(alpha = if (light) 0.72f else 0.86f)
+                    )
+                )
+            )
+            .border(
+                1.dp,
+                if (light) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.55f),
+                shape
+            )
+    ) {
+        content()
+    }
+}
 
 @Composable
 fun SectionCard(
@@ -56,11 +104,16 @@ fun SectionCard(
     content: @Composable () -> Unit
 ) {
     val palette = GitTheme.palette
+    val shape = RoundedCornerShape(20.dp)
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(palette.surface, RoundedCornerShape(18.dp))
-            .border(1.dp, palette.divider.copy(alpha = 0.6f), RoundedCornerShape(18.dp))
+            .shadow(3.dp, shape, ambientColor = Color.Black.copy(alpha = 0.05f), spotColor = Color.Black.copy(alpha = 0.05f))
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(listOf(palette.surfaceRaised, palette.surface))
+            )
+            .border(1.dp, palette.divider.copy(alpha = 0.55f), shape)
             .padding(16.dp)
     ) {
         Row(

@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gitstudio.editor.MainViewModel
+import com.gitstudio.editor.ui.components.GlassPanel
 import com.gitstudio.editor.ui.components.Pill
 import com.gitstudio.editor.ui.screens.AiScreen
 import com.gitstudio.editor.ui.screens.BranchesScreen
@@ -76,6 +77,7 @@ import com.gitstudio.editor.ui.screens.ChangesScreen
 import com.gitstudio.editor.ui.screens.EditorScreen
 import com.gitstudio.editor.ui.screens.HistoryScreen
 import com.gitstudio.editor.ui.screens.RepoScreen
+import com.gitstudio.editor.ui.screens.RulesScreen
 import com.gitstudio.editor.ui.screens.SearchScreen
 import com.gitstudio.editor.ui.screens.SettingsScreen
 import com.gitstudio.editor.ui.screens.SnapshotsScreen
@@ -126,6 +128,7 @@ fun AppRoot(vm: MainViewModel) {
             "branches" -> "分支"
             "ai" -> "助手"
             "search" -> "搜索"
+            "rules" -> "拦截规则"
             else -> ""
         }
 
@@ -220,8 +223,9 @@ fun AppRoot(vm: MainViewModel) {
                                 label = "screen"
                             ) { target ->
                                 when {
-                                    target == "settings" -> SettingsScreen(vm, settings)
+                                    target == "settings" -> SettingsScreen(vm, settings) { overlay = "rules" }
                                     target == "stats" -> StatsScreen(state)
+                                    target == "rules" -> RulesScreen(vm, state)
                                     target == "branches" -> BranchesScreen(vm, state)
                                     target == "ai" -> AiScreen(vm, state, settings) { overlay = "settings" }
                                     target == "search" -> SearchScreen(vm, state) { path ->
@@ -273,16 +277,11 @@ private fun BottomNav(current: String, onSelect: (String) -> Unit) {
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 6.dp)
     ) {
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = palette.surface,
-            tonalElevation = 0.dp,
-            shadowElevation = 8.dp
-        ) {
+        GlassPanel(corner = 24.dp) {
             NavigationBar(
-                containerColor = palette.surface,
+                containerColor = Color.Transparent,
                 tonalElevation = 0.dp,
-                modifier = Modifier.height(60.dp)
+                modifier = Modifier.height(62.dp)
             ) {
                 tabs.forEach { item ->
                     NavigationBarItem(
@@ -312,12 +311,7 @@ private fun SideRail(current: String, onSelect: (String) -> Unit) {
             .fillMaxHeight()
             .padding(start = 12.dp, top = 8.dp, bottom = 12.dp)
     ) {
-        Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = palette.surface,
-            tonalElevation = 0.dp,
-            shadowElevation = 6.dp
-        ) {
+        GlassPanel(corner = 24.dp) {
             Column(
                 Modifier
                     .padding(8.dp)
@@ -427,9 +421,16 @@ private fun BarIcon(
     val palette = GitTheme.palette
     Box(
         Modifier
-            .size(34.dp)
-            .background(if (enabled) palette.surface else palette.surfaceSunken, RoundedCornerShape(11.dp))
-            .border(1.dp, palette.divider.copy(alpha = 0.6f), RoundedCornerShape(11.dp))
+            .size(36.dp)
+            .background(
+                if (enabled) palette.surfaceRaised.copy(alpha = 0.85f) else palette.surfaceSunken.copy(alpha = 0.7f),
+                RoundedCornerShape(13.dp)
+            )
+            .border(
+                1.dp,
+                if (enabled) Color.White.copy(alpha = 0.7f) else palette.divider.copy(alpha = 0.5f),
+                RoundedCornerShape(13.dp)
+            )
             .clickable(enabled = enabled) { onClick() },
         contentAlignment = Alignment.Center
     ) {

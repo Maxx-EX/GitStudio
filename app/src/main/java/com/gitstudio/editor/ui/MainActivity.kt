@@ -8,12 +8,14 @@ import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.gitstudio.editor.MainViewModel
+import com.gitstudio.editor.data.DataMigrator
 import com.gitstudio.editor.ui.theme.GitStudioTheme
 
 class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        DataMigrator.run(this)
         enableEdgeToEdge()
 
         setContent {

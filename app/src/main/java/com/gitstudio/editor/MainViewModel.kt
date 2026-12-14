@@ -17,6 +17,7 @@ import com.gitstudio.editor.data.FileNode
 import com.gitstudio.editor.data.GitException
 import com.gitstudio.editor.data.ProjectTemplate
 import com.gitstudio.editor.data.RemoteConfig
+import com.gitstudio.editor.data.DataMigrator
 import com.gitstudio.editor.data.IgnorePresets
 import com.gitstudio.editor.data.RepoSummary
 import com.gitstudio.editor.data.SearchHit
@@ -25,6 +26,7 @@ import com.gitstudio.editor.data.SnapshotMeta
 import com.gitstudio.editor.data.SnapshotStore
 import com.gitstudio.editor.data.WorkspaceStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -56,6 +58,7 @@ data class UiState(
     val error: String? = null,
     val aiMessages: List<AiBubble> = emptyList(),
     val aiBusy: Boolean = false,
+    val aiLastPrompt: String? = null,
     val commitDraft: String = "",
     val snapshotBytes: Long = 0,
     val snapshotLatest: Long = 0,
@@ -84,6 +87,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val ai = AiAssistant()
     private var lastAutoBackupAt = 0L
     private var lastAutoCommitCount = -1
+    private var aiJob: Job? = null
 
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -903,11 +907,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun aiQuick(action: AiAction) {
         val snapshot = _state.value
+        if (_state.value.aiBusy) aiJob?.cancel()
         if (!snapshot.hasRepo && action != AiAction.README) {
             _state.update { it.copy(aiMessages = it.aiMessages + AiBubble("assistant", "先打开一个仓库，我才有代码可看。")) }
             return
         }
-        viewModelScope.launch {
+        aiJob = viewModelScope.launch {
             _state.update {
                 it.copy(
                     aiBusy = true,
@@ -976,9 +981,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val text = input.trim()
         if (text.isEmpty()) return
         val history = _state.value.aiMessages
-        viewModelScope.launch {
+        if (_state.value.aiBusy) aiJob?.cancel()
+        aiJob = viewModelScope.launch {
             _state.update {
-                it.copy(aiBusy = true, aiMessages = it.aiMessages + AiBubble("user", text))
+                it.copy(
+                    aiBusy = true,
+                    aiLastPrompt = text,
+                    aiMessages = it.aiMessages + AiBubble("user", text)
+                )
             }
             val result = withContext(Dispatchers.IO) {
                 runCatching { ai.chat(settingsStore.current.ai, history, text) }
@@ -1000,7 +1010,42 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun aiClear() {
-        _state.update { it.copy(aiMessages = emptyList()) }
+        _state.update { it.copy(aiMessages = emptyList(), aiLastPrompt = null) }
+    }
+
+    /**
+     * 重试上一次提问：不重复插入用户气泡，只把失败的那条助手消息替换掉。
+     * 网络刚恢复时比重新打字快。
+     */
+    fun aiRetry() {
+        val prompt = _state.value.aiLastPrompt ?: return
+        if (_state.value.aiBusy) return
+        val trimmed = _state.value.aiMessages.let { list ->
+            if (list.isNotEmpty()) {
+                val tail = list.last()
+                if (tail.role == "assistant" && tail.text.startsWith("这次没接通")) list.dropLast(1) else list
+            } else list
+        }
+        aiJob?.cancel()
+        aiJob = viewModelScope.launch {
+            _state.update { it.copy(aiBusy = true, aiMessages = trimmed) }
+            val result = withContext(Dispatchers.IO) {
+                runCatching { ai.chat(settingsStore.current.ai, trimmed, prompt) }
+            }
+            result.onSuccess { reply ->
+                _state.update {
+                    it.copy(aiBusy = false, aiMessages = it.aiMessages + AiBubble("assistant", reply))
+                }
+            }.onFailure { e ->
+                _state.update {
+                    it.copy(
+                        aiBusy = false,
+                        aiMessages = it.aiMessages +
+                            AiBubble("assistant", "这次没接通：${e.message ?: "未知错误"}")
+                    )
+                }
+            }
+        }
     }
 
     /** 设置页的「测试 AI」 */
@@ -1030,6 +1075,41 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun removeRecent(path: String) {
         workspaceStore.remove(path)
         _state.update { it.copy(recents = workspaceStore.list()) }
+    }
+
+    fun exportAppData(uri: Uri) {
+        viewModelScope.launch {
+            val json = withContext(Dispatchers.IO) {
+                runCatching {
+                    val text = DataMigrator.exportJson(settingsStore.current, workspaceStore.list())
+                    getApplication<Application>().contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) }
+                    text.length
+                }
+            }
+            json.onSuccess { showMessage("配置已导出（$it 字节，含远端与助手凭据）") }
+                .onFailure { _state.update { s -> s.copy(error = it.message ?: "导出失败") } }
+        }
+    }
+
+    fun importAppData(uri: Uri) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val text = getApplication<Application>().contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() }
+                        ?: throw IllegalStateException("读不到所选文件")
+                    DataMigrator.importJson(text)
+                }
+            }
+            result.onSuccess { (settings, workspaces) ->
+                settings?.let { imported -> settingsStore.update { imported } }
+                if (workspaces.isNotEmpty()) workspaceStore.replaceAll(workspaces)
+                _state.update { it.copy(recents = workspaceStore.list()) }
+                showMessage(
+                    if (settings == null) "没有识别到配置，已跳过"
+                    else "已导入配置${if (workspaces.isEmpty()) "" else "与 ${workspaces.size} 个仓库记录"}"
+                )
+            }.onFailure { _state.update { s -> s.copy(error = it.message ?: "导入失败") } }
+        }
     }
 
     fun togglePin(path: String) {
@@ -1112,6 +1192,35 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             showMessage("已写入「$preset」忽略规则")
             refresh()
+        }
+    }
+
+    /** 读取 .gitignore 现有行（保留注释与空行，方便用户直接看） */
+    fun readIgnoreLines(): List<String> {
+        if (repo().isEmpty()) return emptyList()
+        return runCatching {
+            val file = File(repo(), ".gitignore")
+            if (file.exists()) file.readLines() else emptyList()
+        }.getOrDefault(emptyList())
+    }
+
+    /** 整体覆盖写入 .gitignore，写完立即重新扫描更改 */
+    fun saveIgnoreLines(lines: List<String>) {
+        if (repo().isEmpty()) return
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val file = File(repo(), ".gitignore")
+                    val text = lines.joinToString("\n").trimEnd()
+                    if (text.isEmpty()) file.delete() else file.writeText(text + "\n")
+                }
+            }
+            result.onSuccess {
+                showMessage("拦截规则已保存")
+                refresh()
+            }.onFailure { e ->
+                _state.update { it.copy(error = "保存失败：${e.message}") }
+            }
         }
     }
 

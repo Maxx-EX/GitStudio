@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Link
@@ -51,6 +52,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -71,12 +73,18 @@ import com.gitstudio.editor.ui.theme.Ink
 import com.gitstudio.editor.ui.theme.InkDark
 import com.gitstudio.editor.ui.theme.InkEye
 
-private const val VERSION_NAME = "0.7.0"
+private const val VERSION_NAME = "0.8.0"
 
 @Composable
-fun SettingsScreen(vm: MainViewModel, settings: AppSettings) {
+fun SettingsScreen(vm: MainViewModel, settings: AppSettings, onOpenRules: () -> Unit = {}) {
     val palette = GitTheme.palette
     val context = androidx.compose.ui.platform.LocalContext.current
+    val exportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json")
+    ) { uri: android.net.Uri? -> uri?.let { vm.exportAppData(it) } }
+    val importLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri: android.net.Uri? -> uri?.let { vm.importAppData(it) } }
 
     var author by remember(settings.author) { mutableStateOf(settings.author) }
     var email by remember(settings.email) { mutableStateOf(settings.email) }
@@ -240,6 +248,34 @@ fun SettingsScreen(vm: MainViewModel, settings: AppSettings) {
                         }
                         Spacer(Modifier.height(8.dp))
                     }
+                }
+            }
+        }
+
+        item { GroupLabel("数据") }
+        item {
+            SectionCard(
+                title = "配置导出与恢复",
+                subtitle = "升级、重装或换设备后，用这份文件把偏好、远端和助手配置带回来"
+            ) {
+                Column {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { exportLauncher.launch("gitstudio-config.json") },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = palette.primary)
+                        ) { Text("导出配置") }
+                        OutlinedButton(
+                            onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) },
+                            shape = RoundedCornerShape(12.dp)
+                        ) { Text("导入配置") }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "文件包含 Token 与 API Key 明文，请只存在自己的设备上。仓库本身与历史快照仍在应用私有目录，不会被覆盖。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textTertiary
+                    )
                 }
             }
         }
@@ -442,6 +478,32 @@ fun SettingsScreen(vm: MainViewModel, settings: AppSettings) {
             }
         }
 
+        item { GroupLabel("工作流") }
+        item {
+            SectionCard(
+                title = "拦截规则",
+                subtitle = "管理 .gitignore，命中的文件不进「更改」页",
+                trailing = {
+                    Icon(Icons.Outlined.ChevronRight, null, tint = palette.textTertiary, modifier = Modifier.size(18.dp))
+                }
+            ) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onOpenRules() }
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Outlined.Block, null, tint = palette.primary, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("打开规则编辑器", style = MaterialTheme.typography.bodyMedium, color = palette.text)
+                    Spacer(Modifier.weight(1f))
+                    Text("${vm.readIgnoreLines().count { it.isNotBlank() && !it.trimStart().startsWith("#") }} 条", style = MaterialTheme.typography.bodySmall, color = palette.textTertiary)
+                }
+            }
+        }
+
         item { GroupLabel("关于") }
         item {
             SectionCard(title = "GitStudio $VERSION_NAME", subtitle = "本地优先的移动端 Git 工作台") {
@@ -450,6 +512,7 @@ fun SettingsScreen(vm: MainViewModel, settings: AppSettings) {
                     InfoLine("内核", "C11 + NDK（对象库 / 索引 / pack / smart-http）")
                     InfoLine("语言", "已注册 ${LanguageRegistry.all.size} 种，共 ${LanguageRegistry.supportedExtensions.size} 个扩展名")
                     InfoLine("备份", "整包快照 + SHA-256 校验")
+                    InfoLine("数据版本", "v${com.gitstudio.editor.data.DataMigrator.CURRENT}（升级自动迁移）")
                 }
             }
         }

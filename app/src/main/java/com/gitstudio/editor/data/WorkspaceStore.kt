@@ -49,6 +49,10 @@ class WorkspaceStore(context: Context) {
         save(list().filter { it.path != path })
     }
 
+    fun replaceAll(items: List<RepoSummary>) {
+        save(items.sortedWith(compareByDescending<RepoSummary> { it.pinned }.thenByDescending { it.lastOpened }))
+    }
+
     fun togglePin(path: String): Boolean {
         val items = list()
         val target = items.firstOrNull { it.path == path } ?: return false
