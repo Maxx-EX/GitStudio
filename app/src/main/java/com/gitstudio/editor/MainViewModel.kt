@@ -6,6 +6,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.gitstudio.editor.core.AiAssistant
 import com.gitstudio.editor.core.GitEngine
+import com.gitstudio.editor.core.FileOp
+import com.gitstudio.editor.core.OpAction
+import com.gitstudio.editor.core.PatchParser
 import com.gitstudio.editor.core.ProjectContext
 import com.gitstudio.editor.data.AiAction
 import com.gitstudio.editor.data.AiSession
@@ -78,10 +81,20 @@ data class UiState(
     val error: String? = null,
     val aiMessages: List<AiBubble> = emptyList(),
     val aiBusy: Boolean = false,
+    /** 当前这一步在做什么，展示给用户看过程 */
+    val aiStage: String = "",
+    /** 流式输出中的半成品文本；null 表示没在流 */
+    val aiStreaming: String? = null,
+    /** 改代码前后的行级差异，写回前先给人看 */
+    val aiDiff: String = "",
     val aiLastPrompt: String? = null,
     val aiPatchPath: String = "",
     val aiPatch: String = "",
     val appUpdate: com.gitstudio.editor.core.AppUpdate? = null,
+    val aiOps: List<FileOp> = emptyList(),
+    val aiOpLog: List<String> = emptyList(),
+    val aiOpSummary: String = "",
+    val aiOpsBusy: Boolean = false,
     val codeIssues: List<CodeIssue> = emptyList(),
     val codeChecking: Boolean = false,
     val todoHits: List<TodoHit> = emptyList(),
@@ -1113,6 +1126,134 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * 项目级改造：读整仓 → 让模型出文件级计划 → 解析成可确认的操作。
+     * 每一步都往 aiOpLog 里写一行，界面上能看着它一步步走完。
+     */
+    fun aiRefactor(instruction: String) {
+        val snapshot = _state.value
+        if (!snapshot.hasRepo) {
+            _state.update { it.copy(error = "先打开一个仓库") }
+            return
+        }
+        if (snapshot.aiOpsBusy) aiJob?.cancel()
+        aiJob = viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    aiOpsBusy = true,
+                    aiOps = emptyList(),
+                    aiOpSummary = "",
+                    aiOpLog = listOf("① 扫描仓库文件…")
+                )
+            }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val pack = ProjectContext.pack(
+                        File(snapshot.repoPath),
+                        instruction.ifBlank { "整体优化" },
+                        budget = 90_000
+                    )
+                    _state.update {
+                        it.copy(
+                            aiOpLog = it.aiOpLog +
+                                "② 已读入 ${pack.fileCount} 个文件 / ${pack.chars} 字符"
+                        )
+                    }
+                    _state.update { it.copy(aiOpLog = it.aiOpLog + "③ 请求模型生成改造方案…") }
+                    val raw = ai.refactor(
+                        settingsStore.current.ai,
+                        pack.text,
+                        instruction,
+                        pack.fileCount
+                    )
+                    val ops = PatchParser.parse(raw)
+                    Triple(raw, ops, pack.fileCount)
+                }
+            }
+            result.onSuccess { (raw, ops, files) ->
+                val head = raw.substringBefore("```file:").trim().take(600)
+                _state.update {
+                    it.copy(
+                        aiOpsBusy = false,
+                        aiOps = ops,
+                        aiOpSummary = head.ifBlank { "模型给了一份改造方案，共 ${ops.size} 个文件" },
+                        aiOpLog = it.aiOpLog +
+                            "④ 解析出 ${ops.size} 个文件改动（基于 $files 个文件）"
+                    )
+                }
+                if (ops.isEmpty()) {
+                    _state.update {
+                        it.copy(
+                            aiOpLog = it.aiOpLog +
+                                "⚠ 没解析到文件块，模型可能没按格式输出，可重试或换模型"
+                        )
+                    }
+                }
+            }.onFailure { e ->
+                _state.update {
+                    it.copy(
+                        aiOpsBusy = false,
+                        aiOpLog = it.aiOpLog + "✗ 失败：${e.message ?: "未知错误"}"
+                    )
+                }
+            }
+        }
+    }
+
+    /** 把计划写进工作区：新增会建目录，删除直接删文件 */
+    fun applyAiOps(ops: List<FileOp> = _state.value.aiOps) {
+        val snapshot = _state.value
+        if (ops.isEmpty() || !snapshot.hasRepo) return
+        viewModelScope.launch {
+            _state.update { it.copy(aiOpsBusy = true) }
+            val done = withContext(Dispatchers.IO) {
+                val root = File(snapshot.repoPath)
+                var ok = 0
+                var fail = 0
+                ops.forEach { op ->
+                    runCatching {
+                        val target = File(root, op.path)
+                        when (op.action) {
+                            OpAction.DELETE -> {
+                                if (target.exists() && !target.delete()) throw IllegalStateException("删不掉")
+                            }
+                            else -> {
+                                target.parentFile?.mkdirs()
+                                runCatching { engine.writeFile(snapshot.repoPath, op.path, op.content) }
+                                    .onFailure { target.writeText(op.content) }
+                            }
+                        }
+                        ok++
+                        _state.update {
+                            it.copy(
+                                aiOpLog = it.aiOpLog +
+                                    "✓ ${op.action.label} ${op.path}（${op.lineCount} 行）"
+                            )
+                        }
+                    }.onFailure { e ->
+                        fail++
+                        _state.update {
+                            it.copy(aiOpLog = it.aiOpLog + "✗ ${op.path}：${e.message ?: "写入失败"}")
+                        }
+                    }
+                }
+                ok to fail
+            }
+            _state.update {
+                it.copy(
+                    aiOpsBusy = false,
+                    aiOpLog = it.aiOpLog + "⑤ 完成：成功 ${done.first} 个，失败 ${done.second} 个",
+                    message = if (done.second == 0) "已应用 ${done.first} 个文件改动，去「更改」页检查" else "有 ${done.second} 个文件写入失败"
+                )
+            }
+            refresh()
+        }
+    }
+
+    fun clearAiOps() {
+        _state.update { it.copy(aiOps = emptyList(), aiOpSummary = "", aiOpLog = emptyList()) }
+    }
+
     fun aiQuick(action: AiAction, instruction: String = "") {
         val snapshot = _state.value
         if (_state.value.aiBusy) aiJob?.cancel()
@@ -1166,6 +1307,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         AiAction.PROJECT -> {
                             ai.project(cfg, buildProjectBrief(snapshot))
                         }
+                        AiAction.REFACTOR -> "「改项目」走文件级计划流程，从助手页的「改项目」进入。"
                         AiAction.WORKSPACE -> {
                             workspaceNote = "已按需读取仓库文件"
                             ai.agent(cfg, File(snapshot.repoPath), instruction)

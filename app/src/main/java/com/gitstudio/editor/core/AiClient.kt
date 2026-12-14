@@ -66,10 +66,89 @@ class AiClient {
      * 组装请求体。以前这里把内容硬裁到 2.4 万字符，导致「读整个项目」塞进去的正文
      * 全被截掉，模型其实一个字都没看到。现在按 [budgetChars] 顺序分配，只裁尾部。
      */
+    /**
+     * 流式请求：边收边回调 [onDelta]，最后返回完整文本。
+     * 网关不支持 SSE 时（返回整段 JSON），自动退回一次性解析，不会失败。
+     */
+    fun chatStream(
+        cfg: AiConfig,
+        messages: List<Pair<String, String>>,
+        budgetChars: Int = 150_000,
+        onDelta: (String) -> Unit
+    ): String {
+        if (cfg.key.isBlank()) throw GitException("还没有配置密钥")
+        if (cfg.baseUrl.isBlank()) throw GitException("还没有填写接口地址")
+
+        val endpoint = cfg.baseUrl.trimEnd('/').let {
+            if (it.endsWith("/chat/completions")) it else "$it/chat/completions"
+        }
+        val payload = buildPayload(cfg, messages, budgetChars, stream = true)
+        val request = Request.Builder()
+            .url(endpoint)
+            .addHeader("Authorization", "Bearer ${cfg.key}")
+            .addHeader("Accept", "text/event-stream")
+            .addHeader("User-Agent", "GitStudio/Android")
+            .post(payload.toRequestBody("application/json".toMediaType()))
+            .build()
+
+        try {
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    val body = response.body?.string().orEmpty()
+                    throw GitException(friendly(response.code, body))
+                }
+                val source = response.body?.source() ?: throw GitException("服务端没有返回内容")
+                val out = StringBuilder()
+                val raw = StringBuilder()
+                var sawSse = false
+                while (true) {
+                    val line = source.readUtf8Line() ?: break
+                    if (line.isBlank()) continue
+                    if (!line.startsWith("data:")) {
+                        raw.append(line).append('\n')
+                        continue
+                    }
+                    sawSse = true
+                    val data = line.removePrefix("data:").trim()
+                    if (data == "[DONE]") break
+                    val delta = runCatching {
+                        JSONObject(data).getJSONArray("choices")
+                            .getJSONObject(0).optJSONObject("delta")
+                            ?.optString("content").orEmpty()
+                    }.getOrDefault("")
+                    if (delta.isNotEmpty()) {
+                        out.append(delta)
+                        onDelta(delta)
+                    }
+                }
+                if (out.isNotEmpty()) return sanitize(out.toString().trim())
+                // 不支持 SSE：整段 JSON 兜底
+                val body = raw.toString()
+                val content = runCatching {
+                    JSONObject(body).getJSONArray("choices")
+                        .getJSONObject(0).getJSONObject("message")
+                        .getString("content")
+                }.getOrNull()
+                if (!content.isNullOrBlank()) {
+                    onDelta(content)
+                    return sanitize(content.trim())
+                }
+                throw GitException(
+                    if (sawSse) "模型没有返回内容，换个模型试试" else "服务端返回格式不认识，检查接口地址"
+                )
+            }
+        } catch (e: HttpError) {
+            throw GitException(friendly(e.code, e.body))
+        } catch (e: IOException) {
+            throw GitException("流式连接断了：${e.message ?: "网络异常"}，重试一次试试")
+        }
+    }
+
     private fun buildPayload(
         cfg: AiConfig,
         messages: List<Pair<String, String>>,
-        budgetChars: Int
+        budgetChars: Int,
+        stream: Boolean = false
     ): String {
         var left = budgetChars.coerceIn(4_000, 260_000)
         val trimmed = messages.map { (role, content) ->
@@ -86,7 +165,7 @@ class AiClient {
                 }
             })
             put("temperature", 0.2)
-            put("stream", false)
+            put("stream", stream)
         }.toString()
     }
 

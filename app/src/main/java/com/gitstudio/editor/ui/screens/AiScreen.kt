@@ -71,7 +71,8 @@ fun AiScreen(
     state: UiState,
     settings: AppSettings,
     onOpenSettings: () -> Unit,
-    onOpenSessions: () -> Unit = {}
+    onOpenSessions: () -> Unit = {},
+    onOpenPatch: () -> Unit = {}
 ) {
     val palette = GitTheme.palette
     val listState = rememberLazyListState()
@@ -247,11 +248,17 @@ fun AiScreen(
             }
             AiAction.entries.forEach { action ->
                 ActionChip(action.title) {
-                    if (action == AiAction.MODIFY) {
-                        vm.aiQuick(action, input.trim())
-                        input = ""
-                    } else {
-                        vm.aiQuick(action)
+                    when (action) {
+                        AiAction.MODIFY -> {
+                            vm.aiQuick(action, input.trim())
+                            input = ""
+                        }
+                        AiAction.REFACTOR -> {
+                            vm.aiRefactor(input.trim())
+                            input = ""
+                            onOpenPatch()
+                        }
+                        else -> vm.aiQuick(action)
                     }
                 }
             }

@@ -95,6 +95,7 @@ import com.gitstudio.editor.ui.screens.AiSessionsScreen
 import com.gitstudio.editor.ui.screens.BranchesScreen
 import com.gitstudio.editor.ui.screens.ChangesScreen
 import com.gitstudio.editor.ui.screens.CodeCheckScreen
+import com.gitstudio.editor.ui.screens.PatchScreen
 import com.gitstudio.editor.ui.screens.EditorScreen
 import com.gitstudio.editor.ui.screens.HistoryScreen
 import com.gitstudio.editor.ui.screens.RepoScreen
@@ -176,6 +177,7 @@ fun AppRoot(vm: MainViewModel) {
             "aiSessions" -> "对话"
             "todos" -> "待办扫描"
             "check" -> "项目体检"
+            "patch" -> "改造"
             else -> ""
         }
 
@@ -273,6 +275,7 @@ fun AppRoot(vm: MainViewModel) {
                                     target == "settings" -> SettingsScreen(vm, settings) { overlay = "rules" }
                                     target == "stats" -> StatsScreen(state)
                                     target == "rules" -> RulesScreen(vm, state)
+                                    target == "patch" -> PatchScreen(vm, state) { overlay = null }
                                     target == "check" -> CodeCheckScreen(
                                         vm = vm,
                                         state = state,
@@ -297,7 +300,8 @@ fun AppRoot(vm: MainViewModel) {
                                         state = state,
                                         settings = settings,
                                         onOpenSettings = { overlay = "settings" },
-                                        onOpenSessions = { overlay = "aiSessions" }
+                                        onOpenSessions = { overlay = "aiSessions" },
+                                        onOpenPatch = { overlay = "patch" }
                                     )
                                     target == "aiSessions" -> AiSessionsScreen(
                                         vm = vm,
@@ -350,7 +354,7 @@ fun AppRoot(vm: MainViewModel) {
 }
 
 
-private const val CURRENT_VERSION = "0.16.1"
+private const val CURRENT_VERSION = "0.17.0"
 
 /** 更新弹窗：不用系统 AlertDialog，改成和主界面同一套玻璃卡片。 */
 @Composable

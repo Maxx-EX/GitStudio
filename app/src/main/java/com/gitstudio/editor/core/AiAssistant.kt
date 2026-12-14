@@ -108,6 +108,35 @@ class AiAssistant(private val client: AiClient = AiClient()) {
      * 按指令改写整个文件：模型只回完整文件内容，外面用 ``` 包一层。
      * 返回原样文本，交给上层解析出代码块后写回文件。
      */
+    /** 改代码用的消息；VM 拿去走流式，边生成边显示 */
+    fun modifyMessages(code: String, path: String, language: String, instruction: String): List<Pair<String, String>> {
+        val clipped = clip(code, 9000)
+        val ask = instruction.ifBlank { "在保持行为不变的前提下，整理结构、补齐必要注释、修掉明显的坏味道" }
+        return listOf(
+            "system" to "你是重构执行器。收到文件与要求后，直接输出改写后的完整文件内容，" +
+                "用单个 ``` 代码块包住，不要解释、不要省略号、不要 diff。保持原有风格与缩进。",
+            "user" to "文件：$path（$language）\n要求：$ask\n\n原内容：\n$clipped"
+        )
+    }
+
+    fun chatMessages(history: List<AiBubble>, input: String): List<Pair<String, String>> {
+        val messages = mutableListOf(
+            "system" to ("你是 GitStudio 内置的编程助手，服务于手机上的 Git 仓库编辑场景。" +
+                "回答简洁、具体，优先给可执行的下一步。涉及代码时用短代码块。默认中文。")
+        )
+        history.takeLast(6).forEach { messages += it.role to clip(it.text, 2000) }
+        messages += "user" to input
+        return messages
+    }
+
+    /** 统一的流式出口 */
+    fun stream(
+        cfg: AiConfig,
+        messages: List<Pair<String, String>>,
+        budgetChars: Int = 150_000,
+        onDelta: (String) -> Unit
+    ): String = client.chatStream(cfg, messages, budgetChars, onDelta)
+
     fun modify(cfg: AiConfig, code: String, path: String, language: String, instruction: String): String {
         if (code.isBlank()) return "这个文件还是空的，先写点内容再改。"
         if (!cfg.ready) {
@@ -151,7 +180,8 @@ class AiAssistant(private val client: AiClient = AiClient()) {
         cfg: AiConfig,
         root: File?,
         question: String,
-        history: List<AiBubble> = emptyList()
+        history: List<AiBubble> = emptyList(),
+        onStage: (String) -> Unit = {}
     ): String {
         if (!cfg.ready) return "还没配置密钥。去设置里填接口地址和密钥，我才能真正读代码。"
         val ask = question.ifBlank { "先梳理这个项目的结构、模块职责和三个最该改的地方。" }
@@ -162,6 +192,7 @@ class AiAssistant(private val client: AiClient = AiClient()) {
             messages += (if (bubble.role == "user") "user" else "assistant") to clip(bubble.text, 1500)
         }
 
+        if (root != null) onStage("扫描仓库结构…")
         val seed = if (root != null) ProjectContext.seed(root) else ""
         messages += "user" to buildString {
             appendLine(ask)
@@ -175,6 +206,7 @@ class AiAssistant(private val client: AiClient = AiClient()) {
         var rounds = 0
         var lastReply = ""
         while (rounds < 3) {
+            onStage(if (rounds == 0) "思考并定位相关文件…" else "整理第 ${rounds + 1} 轮线索…")
             val reply = client.chat(cfg, messages).trim()
             lastReply = reply
             if (root == null) return reply
@@ -184,6 +216,8 @@ class AiAssistant(private val client: AiClient = AiClient()) {
             if (reads.isEmpty() && search == null) return reply
 
             messages += "assistant" to reply
+            if (search != null) onStage("搜索「$search」")
+            if (reads.isNotEmpty()) onStage("读取 ${reads.joinToString("、") { it.substringAfterLast('/') }}")
             val payload = buildString {
                 if (search != null) {
                     appendLine("搜索「$search」的结果：")
@@ -199,6 +233,7 @@ class AiAssistant(private val client: AiClient = AiClient()) {
             rounds++
         }
         // 轮次用完就直接收尾，避免死循环
+        onStage("整理最终回答…")
         val finalReply = client.chat(
             cfg,
             messages + ("user" to "不要再读文件了，基于已有信息给出最终回答。")
@@ -237,23 +272,14 @@ class AiAssistant(private val client: AiClient = AiClient()) {
         val ask = question.ifBlank {
             "先给一份完整的项目地图：模块划分、每个模块的职责、关键文件、数据流向，最后指出三个最该改的地方。"
         }
-        val system = "你是这个仓库的开发者，能直接读到下面所有文件的内容。" +
+        val system = systemPrompt() +
             "回答必须落在真实存在的文件上：引用时写 路径:行号 或 路径（函数名）。" +
             "上下文里没有的东西不要猜，找不到就直说没看到。" +
             "中文回答，先给结论，再给依据；涉及改法时给出可直接粘贴的代码片段。"
 
         fun ask1(body: String): String = client.chat(
             cfg,
-            listOf(
-                "system" to system,
-                "user" to buildString {
-                    appendLine("下面是仓库 ${fileCount} 个文件的正文（超长文件已截断）：")
-                    appendLine(body)
-                    appendLine()
-                    appendLine("用户的问题：")
-                    appendLine(ask)
-                }
-            ),
+            workspaceMessages(body, ask, fileCount),
             budgetChars = 150_000
         ).trim()
 
@@ -266,6 +292,82 @@ class AiAssistant(private val client: AiClient = AiClient()) {
                 msg.contains("超时") || msg.contains("网络") || msg.contains("接口地址"))
             if (retryable && context.length > 40_000) {
                 ask1(context.take(40_000) + "\n…（上下文已压缩到 4 万字符）")
+            } else {
+                throw e
+            }
+        }
+    }
+
+    fun systemPrompt(): String = "你是这个仓库的开发者，能直接读到下面所有文件的内容。" +
+        "回答必须落在真实存在的文件上：引用时写 路径:行号 或 路径（函数名）。" +
+        "上下文里没有的东西不要猜，找不到就直说没看到。" +
+        "中文回答，先给结论，再给依据；涉及改法时给出可直接粘贴的代码片段。"
+
+    fun workspaceMessages(context: String, question: String, fileCount: Int): List<Pair<String, String>> {
+        val ask = question.ifBlank {
+            "先给一份完整的项目地图：模块划分、每个模块的职责、关键文件、数据流向，最后指出三个最该改的地方。"
+        }
+        return listOf(
+            "system" to systemPrompt(),
+            "user" to buildString {
+                appendLine("下面是仓库 $fileCount 个文件的正文（超长文件已截断）：")
+                appendLine(context)
+                appendLine()
+                appendLine("用户的问题：")
+                appendLine(ask)
+            }
+        )
+    }
+
+    /**
+     * 项目级改造：让模型基于整仓代码输出「文件级改动计划」。
+     * 要求它严格按 file:create / file:modify / file:delete 的围栏格式写，
+     * 这样应用层能解析成可逐条确认的操作，而不是一段没法执行的说明。
+     */
+    fun refactor(cfg: AiConfig, context: String, instruction: String, fileCount: Int): String {
+        if (!cfg.ready) return "还没配置密钥，先到设置里填接口地址和密钥。"
+        if (context.isBlank()) return "仓库里没读到文件，确认是不是还没打开仓库。"
+
+        val task = instruction.ifBlank {
+            "按你的判断做一次整体优化：修掉明显的逻辑问题，补上缺失的健壮性处理，顺手提升可读性。"
+        }
+        val prompt = buildString {
+            appendLine("仓库当前 ${fileCount} 个文件的正文如下：")
+            appendLine(context)
+            appendLine()
+            appendLine("改造要求：$task")
+            appendLine()
+            appendLine("输出格式（必须严格遵守，否则无法执行）：")
+            appendLine("1. 先用不超过 8 行说明你准备怎么改、为什么；")
+            appendLine("2. 然后每个要动的文件输出一个围栏块：")
+            appendLine("```file:create 相对路径")
+            appendLine("（完整文件内容）")
+            appendLine("```")
+            appendLine("```file:modify 相对路径")
+            appendLine("（完整替换后的文件内容，不要用 ... 省略）")
+            appendLine("```")
+            appendLine("```file:delete 相对路径")
+            appendLine("```")
+            appendLine("3. 新增文件必须给出可直接编译的完整内容；修改文件必须给出完整文件，不能只给片段；")
+            appendLine("4. 不要动二进制文件，不要动 .git 目录；路径用仓库相对路径。")
+        }
+        val system = "你是这个仓库的开发者，能读到下面所有文件。你输出的每个文件块都会被直接写进工程，" +
+            "所以内容必须完整、可编译、与现有代码风格一致（Kotlin 4 空格缩进，Compose 写法保持现状）。"
+
+        fun call(body: String): String = client.chat(
+            cfg,
+            listOf("system" to system, "user" to body),
+            budgetChars = 160_000
+        ).trim()
+
+        return try {
+            call(prompt)
+        } catch (e: com.gitstudio.editor.data.GitException) {
+            val msg = e.message.orEmpty()
+            val retryable = !(msg.contains("密钥") || msg.contains("限流") ||
+                msg.contains("超时") || msg.contains("网络") || msg.contains("接口地址"))
+            if (retryable && context.length > 40_000) {
+                call(prompt.replace(context, context.take(40_000) + "\n…（上下文已压缩）"))
             } else {
                 throw e
             }
