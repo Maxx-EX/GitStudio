@@ -65,6 +65,7 @@ import com.gitstudio.editor.MainViewModel
 import kotlinx.coroutines.launch
 import com.gitstudio.editor.UiState
 import com.gitstudio.editor.data.AppSettings
+import com.gitstudio.editor.editor.AutoIndent
 import com.gitstudio.editor.editor.LanguageRegistry
 import com.gitstudio.editor.editor.SyntaxHighlighter
 import com.gitstudio.editor.ui.components.EmptyHint
@@ -464,7 +465,9 @@ private fun EditorPane(
 
             BasicTextField(
                 value = text,
-                onValueChange = { vm.updateActiveText(it) },
+                onValueChange = { fresh ->
+                    vm.updateActiveText(AutoIndent.apply(text, fresh, settings.autoIndent))
+                },
                 textStyle = TextStyle(
                     fontFamily = FontFamily.Monospace,
                     fontSize = settings.fontSize.sp,

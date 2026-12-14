@@ -781,11 +781,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val path = s.activePath ?: return false
         val tab = s.tabs.firstOrNull { it.path == path } ?: return false
         return runCatching {
-            engine.writeFile(repo(), path, tab.text)
+            val content = if (settingsStore.current.trimOnSave) {
+                tab.text.lineSequence().joinToString("\n") { it.trimEnd() }
+            } else {
+                tab.text
+            }
+            engine.writeFile(repo(), path, content)
             _state.update { st ->
                 st.copy(
                     tabs = st.tabs.map {
-                        if (it.path == path) it.copy(original = it.text) else it
+                        if (it.path == path) it.copy(text = content, original = content) else it
                     },
                     files = engine.files(repo())
                 )

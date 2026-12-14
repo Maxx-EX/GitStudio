@@ -13,6 +13,8 @@ data class AppSettings(
     val themeMode: String = "LIGHT",
     val fontSize: Int = 14,
     val showLineNumbers: Boolean = true,
+    val autoIndent: Boolean = true,
+    val trimOnSave: Boolean = false,
     val wordWrap: Boolean = false,
     val autoSave: Boolean = true,
     val autoSaveDelayMs: Int = 1200,
@@ -85,6 +87,8 @@ class SettingsStore(context: Context) {
             themeMode = prefs.getString("theme", "LIGHT") ?: "LIGHT",
             fontSize = prefs.getInt("fontSize", 14),
             showLineNumbers = prefs.getBoolean("lineNumbers", true),
+            autoIndent = prefs.getBoolean("autoIndent", true),
+            trimOnSave = prefs.getBoolean("trimOnSave", false),
             wordWrap = prefs.getBoolean("wordWrap", false),
             autoSave = prefs.getBoolean("autoSave", true),
             autoSaveDelayMs = prefs.getInt("autoSaveDelay", 1200),
@@ -108,6 +112,8 @@ class SettingsStore(context: Context) {
             .putString("theme", next.themeMode)
             .putInt("fontSize", next.fontSize)
             .putBoolean("lineNumbers", next.showLineNumbers)
+            .putBoolean("autoIndent", next.autoIndent)
+            .putBoolean("trimOnSave", next.trimOnSave)
             .putBoolean("wordWrap", next.wordWrap)
             .putBoolean("autoSave", next.autoSave)
             .putInt("autoSaveDelay", next.autoSaveDelayMs)

@@ -790,6 +790,245 @@ object LanguageRegistry {
         annotationPrefix = null, lineOriented = true
     )
 
+
+    // ------------------------------------------------------------------
+    // 扩展语言（用简写构造，避免每门语言都写一长串命名参数）
+    // ------------------------------------------------------------------
+    private fun lang(
+        id: String,
+        name: String,
+        exts: List<String>,
+        kw: String,
+        types: String = "",
+        line: List<String> = listOf("//"),
+        blockStart: String? = "/*",
+        blockEnd: String? = "*/",
+        anno: Char? = null,
+        markup: Boolean = false,
+        css: Boolean = false,
+        pre: Boolean = false,
+        lineOriented: Boolean = false,
+        ci: Boolean = false
+    ) = LanguageSpec(
+        id = id, displayName = name, extensions = exts,
+        keywords = kws(kw), types = kws(types),
+        lineComments = line, blockCommentStart = blockStart, blockCommentEnd = blockEnd,
+        annotationPrefix = anno, caseInsensitive = ci, markup = markup, css = css,
+        preprocessor = pre, lineOriented = lineOriented
+    )
+
+    private val vlang = lang("vlang", "V", listOf("v"),
+        "fn struct enum interface union mut const pub module import return if else for in match or and not none true false go defer spawn shared atomic sizeof typeof")
+
+    private val nginx = lang("nginx", "Nginx", listOf("nginx"),
+        "server location listen server_name root index proxy_pass proxy_set_header upstream include return rewrite try_files gzip ssl_certificate ssl_certificate_key client_max_body_size",
+        line = listOf("#"), blockStart = null, blockEnd = null, lineOriented = true)
+
+    private val apache = lang("apache", "Apache", listOf("htaccess", "htpasswd"),
+        "RewriteEngine RewriteRule RewriteCond Directory DocumentRoot ServerName ServerAlias AllowOverride Require Order Deny Allow Options Indexes FollowSymLinks ErrorDocument",
+        line = listOf("#"), blockStart = null, blockEnd = null, lineOriented = true)
+
+    private val ini = lang("ini", "INI / 配置", listOf("ini", "cfg", "conf", "properties", "env", "prefs"),
+        "true false yes no on off null",
+        line = listOf("#", ";"), blockStart = null, blockEnd = null, lineOriented = true)
+
+    private val starlark = lang("starlark", "Starlark / Bazel", listOf("bzl", "star"),
+        "def return if else for in load package rule attr select glob deps srcs visibility name",
+        line = listOf("#"), blockStart = null, blockEnd = null, lineOriented = true)
+
+    private val meson = lang("meson", "Meson", listOf("meson"),
+        "project executable library dependency declare_dependency subdir if else elif endif foreach endforeach option get_option",
+        line = listOf("#"), blockStart = null, blockEnd = null, lineOriented = true)
+
+    private val blade = lang("blade", "Blade", listOf("blade"),
+        "extends section endsection yield include if endif else elseif foreach endforeach forelse endforelse while endwhile switch endswitch case break default php endphp",
+        markup = true)
+
+    private val vim = lang("vim", "Vim script", listOf("vim", "vimrc"),
+        "let set function endfunction if endif else elseif for endfor while endwhile return call execute autocmd command map nmap nnoremap inoremap silent echo",
+        line = listOf("\""), blockStart = null, blockEnd = null, lineOriented = true)
+
+    private val extras: List<LanguageSpec> = listOf(
+        vlang, nginx, apache, ini, starlark, meson, blade, vim,
+        lang("vue", "Vue", listOf("vue"),
+            "template script setup style props emits ref computed watch mounted methods data components",
+            markup = true),
+        lang("svelte", "Svelte", listOf("svelte"),
+            "script style export let onMount onDestroy reactive props component slot each if await",
+            markup = true),
+        lang("astro", "Astro", listOf("astro"),
+            "frontmatter layout component props slot island client load",
+            markup = true),
+        lang("jsx", "JSX", listOf("jsx"),
+            "import from export default function const let var return if else for while class extends super this new async await try catch finally throw typeof instanceof in of yield switch case break continue do delete void"),
+        lang("tsx", "TSX", listOf("tsx"),
+            "import from export default function const let var return if else for while class extends implements interface type enum namespace declare abstract public private protected readonly async await try catch finally throw as satisfies keyof typeof infer never unknown any string number boolean object symbol"),
+        lang("graphql", "GraphQL", listOf("graphql", "gql"),
+            "query mutation subscription fragment on schema type interface union enum input scalar directive extend implements repeatable",
+            line = listOf("#"), blockStart = null, blockEnd = null, lineOriented = true),
+        lang("thrift", "Thrift", listOf("thrift"),
+            "namespace include typedef enum senum const struct union exception service extends throws required optional oneway"),
+        lang("wat", "WebAssembly", listOf("wat", "wast"),
+            "module func param result local global memory table data elem export import start type call block loop if then else end br br_if return drop i32 i64 f32 f64 v128",
+            line = listOf(";;"), blockStart = "(;", blockEnd = ";)"),
+        lang("llvm", "LLVM IR", listOf("ll"),
+            "define declare global constant global align attributes target triple datalayout ret br switch phi call alloca load store getelementptr icmp fcmp add sub mul sdiv udiv srem frem and or xor shl lshr ashr trunc zext sext fptrunc fpext bitcast ptrtoint inttoptr select label void i1 i8 i16 i32 i64 float double ptr",
+            line = listOf(";"), blockStart = null, blockEnd = null, lineOriented = true),
+        lang("cuda", "CUDA", listOf("cu", "cuh"),
+            "__global__ __device__ __host__ __shared__ __constant__ __managed__ __restrict__ __launch_bounds__ blockIdx threadIdx blockDim gridDim syncthreads atomicAdd if else for while do return break continue switch case struct class template typename const static extern inline"),
+        lang("opencl", "OpenCL", listOf("cl"),
+            "__kernel __global __local __constant __private __read_only __write_only get_global_id get_local_id get_group_id barrier if else for while return float2 float3 float4 int2 int4 uint4"),
+        lang("processing", "Processing", listOf("pde"),
+            "setup draw size background fill stroke noFill noStroke rect ellipse line point text image loadImage if else for while void int float boolean String color PVector map constrain random"),
+        lang("plsql", "PL/SQL", listOf("pls", "pks", "pkb", "plb"),
+            "declare begin end exception if then else elsif loop for while return is as procedure function package body trigger cursor record type rowtype create or replace select insert update delete from where into values commit rollback raise when others",
+            line = listOf("--"), blockStart = "/*", blockEnd = "*/", ci = true),
+        lang("hive", "HiveQL", listOf("hql"),
+            "select from where group by order having join left right full outer inner on insert overwrite into table create external partitioned clustered stored as load data inpath location format delimited fields terminated lines",
+            line = listOf("--"), ci = true),
+        lang("cypher", "Cypher", listOf("cql"),
+            "match return where create merge delete detach set remove with unwind optional call yield order by limit skip as distinct union all exists in collect count"),
+        lang("sparql", "SPARQL", listOf("rq", "sparql"),
+            "select construct describe ask where filter optional union minus graph service bind values order by limit offset distinct prefix base from named insert delete data"),
+        lang("prolog", "Prolog", listOf("pro", "prolog"),
+            "is not mod div rem true fail repeat halt assert retract consult write nl member append length",
+            line = listOf("%"), blockStart = "/*", blockEnd = "*/", lineOriented = false),
+        lang("scheme", "Scheme", listOf("scm", "ss"),
+            "define lambda let letrec if cond case and or not begin set display newline car cdr cons list null pair vector map for-each apply call/cc",
+            line = listOf(";"), blockStart = "#|", blockEnd = "|#"),
+        lang("racket", "Racket", listOf("rkt"),
+            "define lambda let let* letrec if cond case and or not begin set! display newline car cdr cons list null? pair? vector map for/list struct module require provide",
+            line = listOf(";"), blockStart = "#|", blockEnd = "|#"),
+        lang("lisp", "Common Lisp", listOf("lisp", "lsp", "cl"),
+            "defun defmacro defvar defparameter defclass defmethod lambda let let* if cond case and or not progn setq setf format loop dolist dotimes car cdr cons list append mapcar funcall",
+            line = listOf(";"), blockStart = "#|", blockEnd = "|#", ci = true),
+        lang("elisp", "Emacs Lisp", listOf("el"),
+            "defun defmacro defvar defcustom setq setq-default let let* if cond when unless while dolist dotimes lambda function mapcar add-hook provide require interactive save-excursion with-temp-buffer",
+            line = listOf(";"), blockStart = null, blockEnd = null),
+        lang("smalltalk", "Smalltalk", listOf("st"),
+            "self super nil true false ifTrue ifFalse whileTrue do collect select reject inject into new class instanceVariableNames methods subclass",
+            line = listOf("\""), blockStart = null, blockEnd = null),
+        lang("forth", "Forth", listOf("fth", "4th", "forth"),
+            "dup drop swap over rot if else then begin until while repeat do loop variable constant colon semicolon emit cr",
+            line = listOf("\\"), blockStart = "(", blockEnd = ")"),
+        lang("coffee", "CoffeeScript", listOf("coffee"),
+            "if else unless then for while until loop switch when class extends super new return throw try catch finally import export default function do is isnt and or not yes no null undefined this",
+            line = listOf("#"), blockStart = "###", blockEnd = "###", lineOriented = true),
+        lang("rescript", "ReScript", listOf("res", "resi"),
+            "let type module open include external if else switch for while try catch exception async await promise rec and as"),
+        lang("purescript", "PureScript", listOf("purs"),
+            "module import where data newtype type class instance derive if then else case of let in do ado foreign effect forall"),
+        lang("idris", "Idris", listOf("idr", "idris"),
+            "module import where data record interface implementation let in case of if then else do pure total partial proof rewrite with"),
+        lang("agda", "Agda", listOf("agda"),
+            "module open import data record where let in case of if then else postulate field constructor mutual abstract instance postulate"),
+        lang("lean", "Lean", listOf("lean"),
+            "theorem lemma def example namespace open section end import variable constant axiom inductive structure class instance where by have show from fun match with do if then else let in"),
+        vlang,
+        lang("mojo", "Mojo", listOf("mojo"),
+            "fn struct trait var let return if else for while in match with import from alias owned borrowed inout raises async await True False None self"),
+        lang("gleam", "Gleam", listOf("gleam"),
+            "pub fn type opaque import as let case of if todo panic use external const echo"),
+        lang("hare", "Hare", listOf("ha"),
+            "fn let const def type export use static if else for while switch match return break continue defer yield alloc free append delete len"),
+        lang("motoko", "Motoko", listOf("mo"),
+            "actor module import public private shared query async await func let var type class stable if else for while loop switch case return debug"),
+        lang("cairo", "Cairo", listOf("cairo"),
+            "fn let mut const struct enum trait impl mod use pub if else match for while loop return felt252 u8 u16 u32 u64 u128 usize"),
+        lang("move", "Move", listOf("move"),
+            "module script use fun struct resource public entry let mut if else while loop return abort borrow_global move_from acquire copy drop store key has"),
+        lang("vyper", "Vyper", listOf("vy"),
+            "def event struct interface public external view pure payable returns if else for while assert raise self msg block"),
+        lang("apex", "Apex", listOf("cls", "trigger"),
+            "public private protected global static final class interface trigger if else for while do switch when try catch finally throw new return this super virtual override abstract with sharing without sharing insert update upsert delete undelete"),
+        lang("abap", "ABAP", listOf("abap"),
+            "report program data types constants parameters select from into where loop endloop if else endif do enddo case when endcase write concatenate append clear perform form endform",
+            line = listOf("*", "\""), blockStart = null, blockEnd = null, ci = true, lineOriented = true),
+        nginx,
+        apache,
+        lang("systemd", "systemd", listOf("service", "timer", "socket", "target", "mount"),
+            "Unit Service Install ExecStart ExecStop ExecReload Restart RestartSec User Group WorkingDirectory Environment EnvironmentFile WantedBy Description After Before Type OnCalendar Persistent",
+            line = listOf("#", ";"), blockStart = null, blockEnd = null, lineOriented = true),
+        ini,
+        lang("diff", "Diff / Patch", listOf("diff", "patch"),
+            "diff index --- +++ @@",
+            line = listOf(), blockStart = null, blockEnd = null, lineOriented = true),
+        starlark,
+        meson,
+        lang("ninja", "Ninja", listOf("ninja"),
+            "rule build default include subninja pool command description deps depfile",
+            line = listOf("#"), blockStart = null, blockEnd = null, lineOriented = true),
+        lang("jinja", "Jinja2", listOf("j2", "jinja", "jinja2", "njk"),
+            "for endfor if endif else elif set endset block endblock extends include import macro endmacro call filter raw endraw with endwith",
+            markup = true),
+        lang("twig", "Twig", listOf("twig"),
+            "for endfor if endif else elseif set block endblock extends include import macro endmacro embed endembed with endwith",
+            markup = true),
+        blade,
+        lang("liquid", "Liquid", listOf("liquid"),
+            "if endif else elsif for endfor assign capture endcapture include render case endcase when unless endunless comment endcomment",
+            markup = true),
+        lang("handlebars", "Handlebars", listOf("hbs", "handlebars", "mustache"),
+            "if unless each with lookup log partial blockHelperMissing helperMissing",
+            markup = true),
+        lang("pug", "Pug", listOf("pug", "jade"),
+            "if else each for while case when default mixin include extends block append prepend",
+            line = listOf("//-"), blockStart = null, blockEnd = null, lineOriented = true),
+        lang("razor", "Razor", listOf("cshtml", "razor", "cshtml.cs"),
+            "model using namespace if else foreach for while switch case break return html raw partial section functions code inherit inject",
+            markup = true),
+        lang("applescript", "AppleScript", listOf("applescript", "scpt"),
+            "tell end if then else repeat exit return set to on of in with property global script handler display dialog",
+            line = listOf("--"), blockStart = "(*", blockEnd = "*)", ci = true),
+        lang("autohotkey", "AutoHotkey", listOf("ahk"),
+            "if else loop while for return break continue goto gosub send sendinput click sleep run msgbox gui hotkey function global local static byref",
+            line = listOf(";"), blockStart = "/*", blockEnd = "*/", ci = true),
+        lang("gml", "GameMaker", listOf("gml"),
+            "var globalvar if else for while do until repeat switch case default break continue exit return function with create step draw alarm begin end and or not div mod"),
+        lang("stata", "Stata", listOf("do", "ado"),
+            "if else foreach forvalues while program end generate replace regress summarize tabulate merge append use save clear set local global display return",
+            line = listOf("*", "//"), blockStart = "/*", blockEnd = "*/", ci = true, lineOriented = true),
+        lang("sas", "SAS", listOf("sas"),
+            "data set run proc where by class model output input infile put if then else do end retain merge libname format informat",
+            line = listOf("*"), blockStart = "/*", blockEnd = "*/", ci = true, lineOriented = true),
+        lang("gnuplot", "Gnuplot", listOf("gp", "plt"),
+            "set unset plot splot with title using range style terminal output if else while load call",
+            line = listOf("#"), blockStart = null, blockEnd = null, lineOriented = true),
+        lang("graphviz", "Graphviz", listOf("dot", "gv"),
+            "digraph graph subgraph node edge strict rankdir label shape style color fontname",
+            line = listOf("//", "#"), blockStart = "/*", blockEnd = "*/"),
+        lang("plantuml", "PlantUML", listOf("puml", "plantuml", "iuml"),
+            "actor participant boundary control entity database queue class interface component package namespace note start stop if then else endif while endwhile fork repeat",
+            line = listOf("'"), blockStart = "/'", blockEnd = "'/"),
+        lang("mermaid", "Mermaid", listOf("mmd", "mermaid"),
+            "graph flowchart sequenceDiagram classDiagram stateDiagram erDiagram gantt pie subgraph participant actor loop alt else end",
+            line = listOf("%%"), blockStart = null, blockEnd = null, lineOriented = true),
+        lang("jsonnet", "Jsonnet", listOf("jsonnet", "libsonnet"),
+            "local import importstr function if then else for in self super error assert tailstrict"),
+        lang("cue", "Cue", listOf("cue"),
+            "package import let if for in close bottom null true false string int float bool struct list"),
+        lang("dhall", "Dhall", listOf("dhall"),
+            "let in if then else merge toMap assert forall using missing import as Text Natural Integer Bool List Optional"),
+        lang("asciidoc", "AsciiDoc", listOf("adoc", "asciidoc"),
+            "include image link footnote NOTE TIP IMPORTANT WARNING CAUTION",
+            line = listOf("//"), blockStart = "////", blockEnd = "////", lineOriented = true),
+        lang("rst", "reStructuredText", listOf("rst"),
+            "code note warning tip important seealso math image figure table csv-table",
+            line = listOf(".."), blockStart = null, blockEnd = null, lineOriented = true),
+        lang("org", "Org", listOf("org"),
+            "BEGIN_SRC END_SRC BEGIN_EXAMPLE END_EXAMPLE TODO DONE property",
+            line = listOf("# "), blockStart = null, blockEnd = null, lineOriented = true),
+        vim,
+        lang("renpy", "Ren'Py", listOf("rpy"),
+            "label menu jump call scene show hide with play stop pause if elif else while return python init image define default transform",
+            line = listOf("#"), blockStart = null, blockEnd = null, lineOriented = true),
+        lang("reason", "ReasonML", listOf("re", "rei"),
+            "let type module open include external if else switch for while try catch exception rec and as"),
+        lang("reg", "注册表", listOf("reg"),
+            "Windows Registry Editor Version HKEY_LOCAL_MACHINE HKEY_CURRENT_USER HKEY_CLASSES_ROOT",
+            line = listOf(";"), blockStart = null, blockEnd = null, lineOriented = true)
+    )
+
     val all: List<LanguageSpec> = listOf(
         kotlin, java, c, cpp, csharp, objc, swift, go, rust, python,
         js, ts, dart, php, ruby, perl, lua, shell, powershell, sql,
@@ -798,7 +1037,7 @@ object LanguageRegistry {
         matlab, fortran, cobol, pascal, vb, assembly, verilog, vhdl, solidity, zig,
         nim, crystal, ocaml, fsharp, tex, dockerIgnoreLike, plain,
         dlang, vala, ada, nix, hcl, batch, awk, tcl, shader, elm, haxe, odin, gdscript
-    )
+    ) + extras
 
     private val byExtension: Map<String, LanguageSpec> = buildMap {
         all.forEach { spec ->
@@ -821,7 +1060,26 @@ object LanguageRegistry {
         "gradle.properties" to toml,
         ".gitignore" to dockerIgnoreLike,
         ".dockerignore" to dockerIgnoreLike,
-        ".editorconfig" to toml
+        ".editorconfig" to toml,
+        "nginx.conf" to nginx,
+        "httpd.conf" to apache,
+        ".htaccess" to apache,
+        "build" to starlark,
+        "workspace" to starlark,
+        "build.bazel" to starlark,
+        "workspace.bazel" to starlark,
+        "meson.build" to meson,
+        "meson_options.txt" to meson,
+        "justfile" to shell,
+        "pkgbuild" to shell,
+        ".bashrc" to shell,
+        ".zshrc" to shell,
+        ".profile" to shell,
+        ".vimrc" to vim,
+        ".env" to ini,
+        ".npmrc" to ini,
+        ".prettierrc" to json,
+        ".babelrc" to json
     )
 
     fun detect(path: String, content: String? = null): LanguageSpec {
@@ -836,6 +1094,15 @@ object LanguageRegistry {
                 sample.contains("#import") || sample.contains("@property")
             return if (looksObjc) objc else matlab
         }
+
+        // .v 既是 Verilog 也是 V 语言，按内容嗅探
+        if (ext == "v") {
+            val sample = content?.take(4096).orEmpty()
+            val looksVerilog = sample.contains("module ") || sample.contains("endmodule")
+            return if (looksVerilog) verilog else vlang
+        }
+
+        if (name.endsWith(".blade.php")) return blade
 
         if (ext.isNotEmpty()) {
             byExtension[ext]?.let { return it }

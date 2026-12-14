@@ -73,7 +73,7 @@ import com.gitstudio.editor.ui.theme.Ink
 import com.gitstudio.editor.ui.theme.InkDark
 import com.gitstudio.editor.ui.theme.InkEye
 
-private const val VERSION_NAME = "0.14.0"
+private const val VERSION_NAME = "0.15.0"
 
 @Composable
 fun SettingsScreen(vm: MainViewModel, settings: AppSettings, onOpenRules: () -> Unit = {}) {
@@ -152,6 +152,12 @@ fun SettingsScreen(vm: MainViewModel, settings: AppSettings, onOpenRules: () -> 
                         )
                     )
                     Spacer(Modifier.height(4.dp))
+                    ToggleRow("回车自动缩进", settings.autoIndent) { checked ->
+                        vm.updateSettings { it.copy(autoIndent = checked) }
+                    }
+                    ToggleRow("保存时去掉行尾空格", settings.trimOnSave) { checked ->
+                        vm.updateSettings { it.copy(trimOnSave = checked) }
+                    }
                     ToggleRow("显示行号", settings.showLineNumbers) { checked ->
                         vm.updateSettings { it.copy(showLineNumbers = checked) }
                     }

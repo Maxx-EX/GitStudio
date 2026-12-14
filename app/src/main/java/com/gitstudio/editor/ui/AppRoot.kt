@@ -16,6 +16,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
@@ -349,7 +350,7 @@ fun AppRoot(vm: MainViewModel) {
 }
 
 
-private const val CURRENT_VERSION = "0.12.0"
+private const val CURRENT_VERSION = "0.15.0"
 
 /** 更新弹窗：不用系统 AlertDialog，改成和主界面同一套玻璃卡片。 */
 @Composable
@@ -470,13 +471,12 @@ private fun BottomNav(current: String, onSelect: (String) -> Unit) {
                         )
                     )
                 )
-                .drawWithContent {
-                    drawContent()
-                    // 上沿高光：玻璃被光打亮的一条细带
+                .drawBehind {
+                    // 上沿高光
                     drawRect(
                         brush = Brush.verticalGradient(
-                            0f to Color.White.copy(alpha = if (dark) 0.16f else 0.55f),
-                            0.5f to Color.White.copy(alpha = if (dark) 0.03f else 0.10f),
+                            0f to Color.White.copy(alpha = if (dark) 0.16f else 0.60f),
+                            0.45f to Color.White.copy(alpha = if (dark) 0.03f else 0.10f),
                             1f to Color.Transparent
                         ),
                         size = androidx.compose.ui.geometry.Size(size.width, size.height * 0.6f)
@@ -485,9 +485,38 @@ private fun BottomNav(current: String, onSelect: (String) -> Unit) {
                     drawRect(
                         brush = Brush.verticalGradient(
                             0.82f to Color.Transparent,
-                            1f to Color.White.copy(alpha = if (dark) 0.05f else 0.16f)
+                            1f to Color.White.copy(alpha = if (dark) 0.05f else 0.18f)
                         ),
                         size = size
+                    )
+                    // 斜向反光：光从左上打过来
+                    drawRect(
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = if (dark) 0.05f else 0.16f),
+                                Color.Transparent,
+                                Color.Transparent
+                            ),
+                            start = androidx.compose.ui.geometry.Offset(0f, 0f),
+                            end = androidx.compose.ui.geometry.Offset(size.width, size.height)
+                        ),
+                        size = size
+                    )
+                    // 磨砂颗粒：固定随机种子，保证每次重绘位置一致
+                    val rnd = java.util.Random(
+                        (size.width.toLong() * 31 + size.height.toLong() * 17)
+                    )
+                    val grains = List(140) {
+                        androidx.compose.ui.geometry.Offset(
+                            rnd.nextFloat() * size.width,
+                            rnd.nextFloat() * size.height
+                        )
+                    }
+                    drawPoints(
+                        points = grains,
+                        pointMode = androidx.compose.ui.graphics.PointMode.Points,
+                        color = if (dark) Color.White.copy(alpha = 0.035f) else Color.White.copy(alpha = 0.5f),
+                        strokeWidth = 1.4f
                     )
                 }
                 .border(

@@ -28,6 +28,9 @@ object SyntaxHighlighter {
         val tag = if (dark) Color(0xFF9CC0E0) else Color(0xFF31547A)
         val attr = if (dark) Color(0xFFD6B697) else Color(0xFF7A5426)
         val preproc = if (dark) Color(0xFFD2AF98) else Color(0xFF7B5233)
+        val punct = if (dark) Color(0xFF8E98A4) else Color(0xFF9AA3AD)
+        val op = if (dark) Color(0xFFC9A9B8) else Color(0xFF8C5C74)
+        val todo = if (dark) Color(0xFFE4B072) else Color(0xFFB0651C)
     }
 
     fun highlight(text: String, path: String, dark: Boolean): AnnotatedString {
@@ -42,6 +45,7 @@ object SyntaxHighlighter {
             when {
                 spec.id == "markdown" -> highlightMarkdown(text, palette)
                 spec.markup -> highlightMarkup(text, spec, palette)
+                spec.css -> highlightCss(text, palette)
                 else -> highlightCode(text, spec, palette)
             }
         }
@@ -69,6 +73,7 @@ object SyntaxHighlighter {
             if (lineToken != null) {
                 val end = text.indexOf('\n', i).let { if (it < 0) n else it }
                 addStyle(SpanStyle(color = palette.comment, fontStyle = FontStyle.Italic), i, end)
+                markTodos(text, i, end, palette)
                 i = end
                 continue
             }
@@ -81,6 +86,7 @@ object SyntaxHighlighter {
                 else text.indexOf(endToken, i + blockStart.length)
                     .let { if (it < 0) n else it + endToken.length }
                 addStyle(SpanStyle(color = palette.comment, fontStyle = FontStyle.Italic), i, end)
+                markTodos(text, i, end, palette)
                 i = end
                 continue
             }
@@ -93,8 +99,10 @@ object SyntaxHighlighter {
                 continue
             }
 
-            // 字符串
-            if (c == '"' || c == '\'' || c == '`') {
+            // 字符串：只认当前语言声明的定界符，反引号仅 JS/TS 放行
+            val quoteOk = spec.stringDelimiters.contains(c) ||
+                (c == '`' && (spec.id == "js" || spec.id == "ts" || spec.id == "jsx" || spec.id == "tsx"))
+            if (quoteOk) {
                 val end = scanString(text, i, c)
                 addStyle(SpanStyle(color = palette.string), i, end)
                 i = end
@@ -146,7 +154,41 @@ object SyntaxHighlighter {
                 continue
             }
 
+            // 标点与运算符：让代码骨架更清楚
+            if (c in "{}()[];,:" || (c == '.' && !text.getOrNull(i - 1)?.isDigit().orFalse())) {
+                addStyle(SpanStyle(color = palette.punct), i, i + 1)
+                i++
+                continue
+            }
+            if (c in "+-*/%=!<>&|^~?") {
+                var j = i
+                while (j < n && text[j] in "+-*/%=!<>&|^~?") j++
+                addStyle(SpanStyle(color = palette.op), i, j)
+                i = j
+                continue
+            }
+
             i++
+        }
+    }
+
+    private fun Boolean?.orFalse(): Boolean = this == true
+
+    private fun AnnotatedString.Builder.markTodos(text: String, from: Int, to: Int, palette: Palette) {
+        var i = from
+        while (i < to) {
+            val hit = when {
+                text.startsWith("TODO", i, ignoreCase = true) -> 4
+                text.startsWith("FIXME", i, ignoreCase = true) -> 5
+                text.startsWith("XXX", i, ignoreCase = true) -> 3
+                else -> 0
+            }
+            if (hit > 0 && !isIdentifierPart(text.getOrNull(i - 1))) {
+                addStyle(SpanStyle(color = palette.todo, fontWeight = FontWeight.SemiBold), i, i + hit)
+                i += hit
+            } else {
+                i++
+            }
         }
     }
 
@@ -201,6 +243,82 @@ object SyntaxHighlighter {
             i++
         }
         return n
+    }
+
+    // ------------------------------------------------------------------
+    // CSS / SCSS / Less
+    // ------------------------------------------------------------------
+
+    private fun AnnotatedString.Builder.highlightCss(text: String, palette: Palette) {
+        val n = text.length
+        var i = 0
+        while (i < n) {
+            val c = text[i]
+
+            if (text.startsWith("/*", i)) {
+                val end = text.indexOf("*/", i + 2).let { if (it < 0) n else it + 2 }
+                addStyle(SpanStyle(color = palette.comment, fontStyle = FontStyle.Italic), i, end)
+                i = end
+                continue
+            }
+            // SCSS / Less 的行注释
+            if (text.startsWith("//", i)) {
+                val end = text.indexOf('\n', i).let { if (it < 0) n else it }
+                addStyle(SpanStyle(color = palette.comment, fontStyle = FontStyle.Italic), i, end)
+                i = end
+                continue
+            }
+            if (c == '"' || c == '\'') {
+                val end = scanString(text, i, c)
+                addStyle(SpanStyle(color = palette.string), i, end)
+                i = end
+                continue
+            }
+            // 十六进制颜色
+            if (c == '#' && i + 1 < n && (text[i + 1].isLetterOrDigit())) {
+                var j = i + 1
+                while (j < n && text[j].isLetterOrDigit()) j++
+                val len = j - i - 1
+                if (len == 3 || len == 4 || len == 6 || len == 8) {
+                    addStyle(SpanStyle(color = palette.number, fontWeight = FontWeight.Medium), i, j)
+                    i = j
+                    continue
+                }
+            }
+            // @media / @import / 变量
+            if (c == '@' || c == '$') {
+                var j = i + 1
+                while (j < n && (text[j].isLetterOrDigit() || text[j] == '-' || text[j] == '_')) j++
+                addStyle(SpanStyle(color = palette.annotation), i, j)
+                i = j
+                continue
+            }
+            if (c.isDigit()) {
+                var j = i
+                while (j < n && (text[j].isDigit() || text[j] == '.' || text[j].isLetter())) j++
+                addStyle(SpanStyle(color = palette.number), i, j)
+                i = j
+                continue
+            }
+            if (c.isLetter() || c == '-' || c == '_' || c == '&' || c == '.' || c == '#') {
+                var j = i
+                while (j < n && (text[j].isLetterOrDigit() || text[j] == '-' || text[j] == '_' ||
+                            text[j] == '&' || text[j] == '.' || text[j] == '#' || text[j] == '%')) j++
+                // 判断是属性名（后面跟冒号）还是选择器
+                var k = j
+                while (k < n && (text[k] == ' ' || text[k] == '\t')) k++
+                val isProperty = k < n && text[k] == ':' && !text.startsWith("::", k)
+                val style = if (isProperty) SpanStyle(color = palette.attr)
+                else SpanStyle(color = palette.tag)
+                addStyle(style, i, j)
+                i = j
+                continue
+            }
+            if (c in "{}()[];:,") {
+                addStyle(SpanStyle(color = palette.punct), i, i + 1)
+            }
+            i++
+        }
     }
 
     // ------------------------------------------------------------------
