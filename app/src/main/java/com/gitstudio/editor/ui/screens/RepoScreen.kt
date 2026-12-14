@@ -1,8 +1,12 @@
 package com.gitstudio.editor.ui.screens
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -67,6 +71,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -328,25 +336,20 @@ private fun HeaderCard(
                 ),
                 RoundedCornerShape(22.dp)
             )
-            .border(1.dp, palette.divider.copy(alpha = 0.5f), RoundedCornerShape(22.dp))
+            .border(
+                width = 1.dp,
+                brush = androidx.compose.ui.graphics.Brush.verticalGradient(
+                    listOf(
+                        androidx.compose.ui.graphics.Color.White.copy(alpha = 0.85f),
+                        palette.divider.copy(alpha = 0.35f)
+                    )
+                ),
+                shape = RoundedCornerShape(22.dp)
+            )
+            .shadow(12.dp, RoundedCornerShape(22.dp), ambientColor = palette.primary.copy(alpha = 0.16f), spotColor = palette.primary.copy(alpha = 0.20f))
             .padding(18.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier
-                    .size(34.dp)
-                    .background(palette.surface.copy(alpha = 0.9f), RoundedCornerShape(10.dp))
-                    .clickable { vm.closeRepo() },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    Icons.Outlined.ArrowBack,
-                    "返回项目列表",
-                    tint = palette.primaryDeep,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-            Spacer(Modifier.width(8.dp))
             Box(
                 Modifier
                     .size(40.dp)
@@ -376,11 +379,19 @@ private fun HeaderCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Pill(
-                text = state.branch,
-                color = palette.primaryDeep,
-                background = palette.surface.copy(alpha = 0.85f)
-            )
+            Column(horizontalAlignment = Alignment.End) {
+                Pill(
+                    text = state.branch,
+                    color = palette.primaryDeep,
+                    background = palette.surface.copy(alpha = 0.9f)
+                )
+                Spacer(Modifier.height(5.dp))
+                Text(
+                    "${state.commitCount} 次提交",
+                    fontSize = 10.5.sp,
+                    color = palette.textTertiary
+                )
+            }
         }
 
         Spacer(Modifier.height(16.dp))
@@ -537,36 +548,70 @@ private fun QuickActions(
         actions.chunked(perRow).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { item ->
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .background(palette.surface, RoundedCornerShape(16.dp))
-                            .border(1.dp, palette.divider.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
-                            .clickable { item.action() }
-                            .padding(vertical = 12.dp, horizontal = 6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Box(
-                            Modifier
-                                .size(30.dp)
-                                .background(item.bg, RoundedCornerShape(10.dp)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(item.icon, null, tint = item.tint, modifier = Modifier.size(17.dp))
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            item.label,
-                            fontSize = 10.5.sp,
-                            color = palette.textSecondary,
-                            maxLines = 1
-                        )
-                    }
+                    QuickTile(
+                        label = item.label,
+                        icon = item.icon,
+                        tint = item.tint,
+                        bg = item.bg,
+                        modifier = Modifier.weight(1f),
+                        onClick = item.action
+                    )
                 }
                 repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
+    }
+}
+
+@Composable
+private fun QuickTile(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    tint: androidx.compose.ui.graphics.Color,
+    bg: androidx.compose.ui.graphics.Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val palette = GitTheme.palette
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (pressed) 0.95f else 1f,
+        animationSpec = androidx.compose.animation.core.tween(110),
+        label = "tileScale"
+    )
+    Column(
+        modifier = modifier
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .shadow(4.dp, RoundedCornerShape(16.dp), ambientColor = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.04f), spotColor = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.04f))
+            .clip(RoundedCornerShape(16.dp))
+            .background(
+                androidx.compose.ui.graphics.Brush.verticalGradient(
+                    listOf(palette.surfaceRaised, palette.surface)
+                )
+            )
+            .border(1.dp, palette.divider.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(vertical = 12.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            Modifier
+                .size(32.dp)
+                .background(bg, RoundedCornerShape(11.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, null, tint = tint, modifier = Modifier.size(17.dp))
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            label,
+            fontSize = 10.5.sp,
+            color = palette.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

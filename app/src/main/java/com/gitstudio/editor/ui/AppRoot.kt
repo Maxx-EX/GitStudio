@@ -83,6 +83,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -354,7 +355,7 @@ fun AppRoot(vm: MainViewModel) {
 }
 
 
-private const val CURRENT_VERSION = "0.17.0"
+private const val CURRENT_VERSION = "0.17.1"
 
 /** 更新弹窗：不用系统 AlertDialog，改成和主界面同一套玻璃卡片。 */
 @Composable
@@ -588,12 +589,13 @@ private fun NavCell(
             tab.icon,
             tab.label,
             tint = if (active) palette.primaryDeep else palette.textTertiary,
-            modifier = Modifier.size(21.dp)
+            modifier = Modifier.size(if (active) 22.dp else 21.dp)
         )
         Spacer(Modifier.height(3.dp))
         Text(
             tab.label,
             fontSize = 10.5.sp,
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
             color = if (active) palette.primaryDeep else palette.textTertiary
         )
     }
@@ -758,10 +760,29 @@ private fun OverlayBar(
                 .padding(start = 6.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.Outlined.ArrowBack, "返回", tint = palette.text)
+            Box(
+                Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(palette.surfaceRaised)
+                    .border(1.dp, palette.divider.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                    .clickable { onBack() },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Outlined.ArrowBack,
+                    "返回",
+                    tint = palette.text,
+                    modifier = Modifier.size(18.dp)
+                )
             }
-            Text(title, style = MaterialTheme.typography.titleMedium, color = palette.text)
+            Spacer(Modifier.width(12.dp))
+            Text(
+                title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.text
+            )
             Spacer(Modifier.weight(1f))
             trailing()
         }

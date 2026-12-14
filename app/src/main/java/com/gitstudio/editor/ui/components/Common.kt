@@ -86,9 +86,14 @@ fun GlassPanel(
                 )
             )
             .border(
-                1.dp,
-                if (light) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.55f),
-                shape
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    listOf(
+                        Color.White.copy(alpha = if (light) 0.22f else 0.85f),
+                        Color.White.copy(alpha = if (light) 0.05f else 0.28f)
+                    )
+                ),
+                shape = shape
             )
     ) {
         content()
@@ -120,6 +125,14 @@ fun SectionCard(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            // 标题前的一小段主色竖条，让分区有起手势
+            Box(
+                Modifier
+                    .width(3.dp)
+                    .height(14.dp)
+                    .background(palette.primary.copy(alpha = 0.55f), RoundedCornerShape(2.dp))
+            )
+            Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     title,
