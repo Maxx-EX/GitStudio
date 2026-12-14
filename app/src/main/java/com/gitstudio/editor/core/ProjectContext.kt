@@ -31,6 +31,46 @@ object ProjectContext {
         "mp3", "mp4", "wav", "m4a", "pdf", "db", "sqlite", "bin", "jks", "keystore", "wasm"
     )
 
+    // 文件清单缓存：同一个仓库 30 秒内重复提问不重新遍历磁盘
+    private var cacheRoot: String = ""
+    private var cacheAt: Long = 0L
+    private val cacheFiles = mutableListOf<File>()
+
+    private fun scan(root: File): List<File> {
+        val key = root.absolutePath
+        val now = System.currentTimeMillis()
+        synchronized(cacheFiles) {
+            if (key == cacheRoot && now - cacheAt < 30_000 && cacheFiles.isNotEmpty()) {
+                return cacheFiles.toList()
+            }
+        }
+        val fresh = mutableListOf<File>()
+        runCatching {
+            root.walkTopDown()
+                .onEnter { it.name !in skipDirs }
+                .filter { it.isFile }
+                .take(4_000)
+                .forEach { fresh += it }
+        }
+        synchronized(cacheFiles) {
+            cacheRoot = key
+            cacheAt = now
+            cacheFiles.clear()
+            cacheFiles += fresh
+        }
+        return fresh
+    }
+
+    /** 读文件开头一段；不用 readNBytes，那个方法在 Android 上要 API 33 */
+    private fun readHead(file: File, limit: Int): String {
+        val buf = ByteArray(limit)
+        val read = runCatching {
+            file.inputStream().use { input -> input.read(buf) }
+        }.getOrDefault(-1)
+        if (read <= 0) return ""
+        return String(buf, 0, read, Charsets.UTF_8)
+    }
+
     /** 这些文件无论问什么都先放进来：构建脚本、清单、入口、说明 */
     private fun isKeyFile(path: String): Boolean {
         val name = path.substringAfterLast('/').lowercase()
@@ -49,6 +89,109 @@ object ProjectContext {
             .distinct()
             .take(24)
 
+    private data class CacheEntry(val at: Long, val files: List<File>)
+    private var cache: CacheEntry? = null
+
+    /** 文件枚举加 30 秒缓存，避免每次提问都重新遍历几千个文件 */
+    @Synchronized
+    private fun files(root: File): List<File> {
+        val now = System.currentTimeMillis()
+        cache?.let { if (it.at > now - 30_000) return it.files }
+        val list = mutableListOf<File>()
+        runCatching {
+            root.walkTopDown()
+                .onEnter { it.name !in skipDirs }
+                .filter { it.isFile }
+                .take(4_000)
+                .forEach { list += it }
+        }
+        cache = CacheEntry(now, list)
+        return list
+    }
+
+    /** 只给「文件树 + 几个关键文件」，很小，作为 agent 的初始视野 */
+    fun seed(root: File, budget: Int = 9_000): String {
+        if (!root.exists()) return ""
+        val files = files(root)
+        if (files.isEmpty()) return ""
+        val rel = files.mapNotNull { runCatching { it.relativeTo(root).path }.getOrNull() }
+        val sb = StringBuilder()
+        sb.append("仓库文件树（共 ").append(rel.size).append(" 个文件）：\n")
+        rel.take(500).forEach { sb.append("- ").append(it).append('\n') }
+        if (rel.size > 500) sb.append("- …另有 ").append(rel.size - 500).append(" 个文件\n")
+        sb.append('\n')
+
+        val keyFiles = rel.filter { isKeyFile(it) }.take(8)
+        for (path in keyFiles) {
+            if (sb.length >= budget) break
+            val f = File(root, path)
+            val text = runCatching { f.readText() }.getOrNull() ?: continue
+            val remain = budget - sb.length
+            if (remain < 300) break
+            sb.append("\n===== 文件：").append(path).append(" =====\n")
+            sb.append(if (text.length > remain) text.take(remain) + "\n…（已截断）" else text)
+            sb.append('\n')
+        }
+        return sb.toString()
+    }
+
+    /** 按模型点名的路径读文件，做路径逃逸校验 */
+    fun readFiles(root: File, paths: List<String>, budget: Int = 20_000): String {
+        if (paths.isEmpty()) return "（没有指定文件）"
+        val rootPath = runCatching { root.canonicalPath }.getOrDefault(root.absolutePath)
+        val sb = StringBuilder()
+        for (raw in paths.take(8)) {
+            if (sb.length >= budget) break
+            val clean = raw.trim().trim('`', '"', '\'', ' ').removePrefix("./")
+            val f = File(root, clean)
+            val canonical = runCatching { f.canonicalPath }.getOrNull() ?: continue
+            if (!canonical.startsWith(rootPath)) {
+                sb.append("\n[跳过] ").append(clean).append("：不在仓库内\n")
+                continue
+            }
+            if (!f.exists() || !f.isFile) {
+                sb.append("\n[缺失] ").append(clean).append("：文件不存在\n")
+                continue
+            }
+            val text = runCatching { f.readText() }.getOrNull()
+            if (text == null) {
+                sb.append("\n[跳过] ").append(clean).append("：不是文本文件\n")
+                continue
+            }
+            val remain = budget - sb.length
+            val body = if (text.length > remain) text.take(remain) + "\n…（已截断）" else text
+            sb.append("\n===== 文件：").append(clean).append("（").append(text.lines().size)
+                .append(" 行）=====\n").append(body).append('\n')
+        }
+        return sb.toString().ifBlank { "（没有读到内容）" }
+    }
+
+    /** 全仓关键字搜索，返回 路径:行号: 内容 */
+    fun search(root: File, keyword: String, maxHits: Int = 60): String {
+        val kw = keyword.trim()
+        if (kw.isBlank()) return "（没有关键字）"
+        val hits = StringBuilder()
+        var count = 0
+        for (f in files(root)) {
+            if (count >= maxHits) break
+            val ext = f.name.substringAfterLast('.', "").lowercase()
+            if (ext in binaryExt || f.length() > 200_000) continue
+            val rel = runCatching { f.relativeTo(root).path }.getOrNull() ?: continue
+            runCatching {
+                f.useLines { lines ->
+                    lines.forEachIndexed { index, line ->
+                        if (count < maxHits && line.contains(kw, ignoreCase = true)) {
+                            hits.append(rel).append(':').append(index + 1).append(": ")
+                                .append(line.trim().take(160)).append('\n')
+                            count++
+                        }
+                    }
+                }
+            }
+        }
+        return if (hits.isEmpty()) "没有找到包含「$kw」的代码" else hits.toString()
+    }
+
     /**
      * @param root 仓库根目录
      * @param query 用户的问题，用来算相关度；为空则按「关键文件 + 覆盖面」挑
@@ -56,14 +199,7 @@ object ProjectContext {
      */
     fun pack(root: File, query: String, budget: Int = 60_000): Pack {
         if (!root.exists()) return Pack("", 0, 0, false)
-        val all = mutableListOf<File>()
-        runCatching {
-            root.walkTopDown()
-                .onEnter { it.name !in skipDirs }
-                .filter { it.isFile }
-                .take(4_000)
-                .forEach { all += it }
-        }
+        val all = files(root)
         if (all.isEmpty()) return Pack("", 0, 0, false)
 
         val q = tokens(query)
@@ -85,11 +221,7 @@ object ProjectContext {
             }
             // 内容命中：只读前 6KB 做快速判断
             if (q.isNotEmpty() && file.length() < 200_000) {
-                val head = runCatching { file.inputStream().use { it.readNBytes(6144) } }
-                    .getOrNull()
-                    ?.let { String(it, Charsets.UTF_8) }
-                    .orEmpty()
-                    .lowercase()
+                val head = runCatching { readHead(file, 4096) }.getOrNull().orEmpty().lowercase()
                 q.forEach { t ->
                     if (head.contains(t)) score += 10
                     if (head.contains("$t(")) score += 4

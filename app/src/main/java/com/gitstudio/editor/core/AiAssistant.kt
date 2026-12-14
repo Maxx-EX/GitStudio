@@ -2,6 +2,7 @@ package com.gitstudio.editor.core
 
 import com.gitstudio.editor.data.AiBubble
 import com.gitstudio.editor.data.AiConfig
+import java.io.File
 
 /**
  * AI 业务封装。
@@ -142,6 +143,85 @@ class AiAssistant(private val client: AiClient = AiClient()) {
     }
 
     /**
+     * 工作区 Agent：先给模型一份文件树 + 关键文件，它可以主动点名要读哪些文件、
+     * 或按关键字搜索，最多来回 3 轮，最后给答案。
+     * 好处是不用每次把整仓库硬塞进去，token 少、响应快、还能问到具体行。
+     */
+    fun agent(
+        cfg: AiConfig,
+        root: File?,
+        question: String,
+        history: List<AiBubble> = emptyList()
+    ): String {
+        if (!cfg.ready) return "还没配置密钥。去设置里填接口地址和密钥，我才能真正读代码。"
+        val ask = question.ifBlank { "先梳理这个项目的结构、模块职责和三个最该改的地方。" }
+
+        val messages = mutableListOf<Pair<String, String>>()
+        messages += "system" to AGENT_SYSTEM
+        history.takeLast(6).forEach { bubble ->
+            messages += (if (bubble.role == "user") "user" else "assistant") to clip(bubble.text, 1500)
+        }
+
+        val seed = if (root != null) ProjectContext.seed(root) else ""
+        messages += "user" to buildString {
+            appendLine(ask)
+            if (seed.isNotBlank()) {
+                appendLine()
+                appendLine("当前仓库初始视野：")
+                appendLine(seed)
+            }
+        }
+
+        var rounds = 0
+        var lastReply = ""
+        while (rounds < 3) {
+            val reply = client.chat(cfg, messages).trim()
+            lastReply = reply
+            if (root == null) return reply
+
+            val reads = parseReads(reply)
+            val search = parseSearch(reply)
+            if (reads.isEmpty() && search == null) return reply
+
+            messages += "assistant" to reply
+            val payload = buildString {
+                if (search != null) {
+                    appendLine("搜索「$search」的结果：")
+                    appendLine(ProjectContext.search(root, search))
+                    appendLine()
+                }
+                if (reads.isNotEmpty()) {
+                    appendLine("你要的文件内容：")
+                    appendLine(ProjectContext.readFiles(root, reads))
+                }
+            }
+            messages += "user" to (payload + "\n基于以上内容继续。如果还需要别的文件，再输出 READ / SEARCH；否则直接给出最终回答。")
+            rounds++
+        }
+        // 轮次用完就直接收尾，避免死循环
+        val finalReply = client.chat(
+            cfg,
+            messages + ("user" to "不要再读文件了，基于已有信息给出最终回答。")
+        ).trim()
+        return finalReply.ifBlank { lastReply }
+    }
+
+    private fun parseReads(reply: String): List<String> {
+        val out = mutableListOf<String>()
+        Regex("(?im)^\\s*READ:\\s*(.+)$").findAll(reply).forEach { m ->
+            m.groupValues[1].split(',', '，')
+                .map { it.trim().trim('`', '"', '\'') }
+                .filter { it.isNotEmpty() }
+                .forEach { out += it }
+        }
+        return out.distinct().take(8)
+    }
+
+    private fun parseSearch(reply: String): String? =
+        Regex("(?im)^\\s*SEARCH:\\s*(.+)$").find(reply)?.groupValues?.get(1)
+            ?.trim()?.trim('`', '"', '\'')?.takeIf { it.isNotEmpty() }
+
+    /**
      * 带项目全文的问答：上下文是一份「文件树 + 若干文件正文」的打包结果。
      * 模型被要求引用具体文件路径，答不出来就说不知道，不许瞎编。
      */
@@ -157,23 +237,39 @@ class AiAssistant(private val client: AiClient = AiClient()) {
         val ask = question.ifBlank {
             "先给一份完整的项目地图：模块划分、每个模块的职责、关键文件、数据流向，最后指出三个最该改的地方。"
         }
-        val prompt = buildString {
-            appendLine("下面是仓库 ${fileCount} 个文件的正文（超长文件已截断）：")
-            appendLine(context)
-            appendLine()
-            appendLine("用户的问题：")
-            appendLine(ask)
-        }
-        return client.chat(
+        val system = "你是这个仓库的开发者，能直接读到下面所有文件的内容。" +
+            "回答必须落在真实存在的文件上：引用时写 路径:行号 或 路径（函数名）。" +
+            "上下文里没有的东西不要猜，找不到就直说没看到。" +
+            "中文回答，先给结论，再给依据；涉及改法时给出可直接粘贴的代码片段。"
+
+        fun ask1(body: String): String = client.chat(
             cfg,
             listOf(
-                "system" to "你是这个仓库的开发者，能直接读到下面所有文件的内容。" +
-                    "回答必须落在真实存在的文件上：引用时写 路径:行号 或 路径（函数名）。" +
-                    "上下文里没有的东西不要猜，找不到就直说没看到。" +
-                    "中文回答，先给结论，再给依据；涉及改法时给出可直接粘贴的代码片段。",
-                "user" to prompt
-            )
+                "system" to system,
+                "user" to buildString {
+                    appendLine("下面是仓库 ${fileCount} 个文件的正文（超长文件已截断）：")
+                    appendLine(body)
+                    appendLine()
+                    appendLine("用户的问题：")
+                    appendLine(ask)
+                }
+            ),
+            budgetChars = 150_000
         ).trim()
+
+        return try {
+            ask1(context)
+        } catch (e: com.gitstudio.editor.data.GitException) {
+            // 上下文太大被服务端拒掉时，退一半再试一次，别让用户只看到一串报错
+            val msg = e.message.orEmpty()
+            val retryable = !(msg.contains("密钥") || msg.contains("限流") ||
+                msg.contains("超时") || msg.contains("网络") || msg.contains("接口地址"))
+            if (retryable && context.length > 40_000) {
+                ask1(context.take(40_000) + "\n…（上下文已压缩到 4 万字符）")
+            } else {
+                throw e
+            }
+        }
     }
 
     fun chat(cfg: AiConfig, history: List<AiBubble>, input: String): String {
@@ -274,6 +370,18 @@ class AiAssistant(private val client: AiClient = AiClient()) {
         appendLine("```bash")
         appendLine("git clone <仓库地址>")
         appendLine("```")
+    }
+
+    private companion object {
+        const val AGENT_SYSTEM = """你是这个仓库的开发者，可以直接读取仓库里的文件。
+规则：
+1. 需要看具体文件时，单独输出一行 `READ: 路径1, 路径2`（一次最多 6 个），不要同时给答案。
+2. 需要按关键字定位时，单独输出一行 `SEARCH: 关键字`。
+3. 上下文/历史里已经有的内容不要重复读，也不要一次把整个仓库都读一遍。
+4. 拿到内容后再回答，回答里引用具体位置，写成 路径:行号 或 路径（函数名）。
+5. 没看到的东西不要猜，找不到就直说没找到。
+6. 最终回答用中文，先结论后依据，涉及改法给出可直接粘贴的代码。
+7. 不要再输出 READ / SEARCH 标签，除非你真的还需要更多内容。"""
     }
 
     private fun clip(text: String, limit: Int): String =

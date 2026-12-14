@@ -1167,13 +1167,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             ai.project(cfg, buildProjectBrief(snapshot))
                         }
                         AiAction.WORKSPACE -> {
-                            val pack = ProjectContext.pack(
-                                File(snapshot.repoPath),
-                                instruction,
-                                budget = 70_000
-                            )
-                            workspaceNote = "已读入 ${pack.fileCount} 个文件 / ${pack.chars} 字符"
-                            ai.workspace(cfg, pack.text, instruction, pack.fileCount)
+                            workspaceNote = "已按需读取仓库文件"
+                            ai.agent(cfg, File(snapshot.repoPath), instruction)
                         }
                         AiAction.MODIFY -> {
                             val tab = snapshot.tabs.firstOrNull { it.path == snapshot.activePath }
@@ -1236,12 +1231,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching {
                     val cfg = settingsStore.current.ai
                     if (settingsStore.current.aiReadProject && _state.value.hasRepo) {
-                        val pack = ProjectContext.pack(
-                            File(_state.value.repoPath),
-                            text,
-                            budget = 55_000
-                        )
-                        ai.workspace(cfg, pack.text, text, pack.fileCount)
+                        ai.agent(cfg, File(_state.value.repoPath), text, history)
                     } else {
                         ai.chat(cfg, history, text)
                     }

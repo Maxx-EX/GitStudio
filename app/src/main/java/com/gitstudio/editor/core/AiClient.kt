@@ -31,14 +31,18 @@ class AiClient {
 
     private class HttpError(val code: Int, val body: String) : Exception("HTTP $code")
 
-    fun chat(cfg: AiConfig, messages: List<Pair<String, String>>): String {
+    fun chat(
+        cfg: AiConfig,
+        messages: List<Pair<String, String>>,
+        budgetChars: Int = 120_000
+    ): String {
         if (cfg.key.isBlank()) throw GitException("还没有配置密钥")
         if (cfg.baseUrl.isBlank()) throw GitException("还没有填写接口地址")
 
         val endpoint = cfg.baseUrl.trimEnd('/').let {
             if (it.endsWith("/chat/completions")) it else "$it/chat/completions"
         }
-        val payload = buildPayload(cfg, messages)
+        val payload = buildPayload(cfg, messages, budgetChars)
 
         var last: Exception? = null
         for (attempt in 0..2) {
@@ -58,12 +62,20 @@ class AiClient {
         throw GitException("请求失败：$reason")
     }
 
-    private fun buildPayload(cfg: AiConfig, messages: List<Pair<String, String>>): String {
-        var budget = 24000
+    /**
+     * 组装请求体。以前这里把内容硬裁到 2.4 万字符，导致「读整个项目」塞进去的正文
+     * 全被截掉，模型其实一个字都没看到。现在按 [budgetChars] 顺序分配，只裁尾部。
+     */
+    private fun buildPayload(
+        cfg: AiConfig,
+        messages: List<Pair<String, String>>,
+        budgetChars: Int
+    ): String {
+        var left = budgetChars.coerceIn(4_000, 260_000)
         val trimmed = messages.map { (role, content) ->
-            val room = (budget * if (role == "system") 1 else 3) / 4
-            val text = content.take(room.coerceAtLeast(1200))
-            budget -= text.length
+            val text = if (content.length <= left) content
+            else content.take(left) + "\n…（上下文超出长度上限，后面已省略）"
+            left = (left - text.length).coerceAtLeast(0)
             role to text
         }
         return JSONObject().apply {
