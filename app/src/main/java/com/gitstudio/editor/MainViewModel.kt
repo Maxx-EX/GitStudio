@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.gitstudio.editor.core.AiAssistant
 import com.gitstudio.editor.core.GitEngine
+import com.gitstudio.editor.core.ProjectContext
 import com.gitstudio.editor.data.AiAction
 import com.gitstudio.editor.data.AiSession
 import com.gitstudio.editor.data.AiSessionStore
@@ -1126,6 +1127,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     aiMessages = it.aiMessages + AiBubble("user", action.title, action.title)
                 )
             }
+            var workspaceNote = ""
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val cfg = settingsStore.current.ai
@@ -1164,6 +1166,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         AiAction.PROJECT -> {
                             ai.project(cfg, buildProjectBrief(snapshot))
                         }
+                        AiAction.WORKSPACE -> {
+                            val pack = ProjectContext.pack(
+                                File(snapshot.repoPath),
+                                instruction,
+                                budget = 70_000
+                            )
+                            workspaceNote = "已读入 ${pack.fileCount} 个文件 / ${pack.chars} 字符"
+                            ai.workspace(cfg, pack.text, instruction, pack.fileCount)
+                        }
                         AiAction.MODIFY -> {
                             val tab = snapshot.tabs.firstOrNull { it.path == snapshot.activePath }
                             if (tab == null) "还没有打开文件。去「编辑」页点开一个文件，我再改。"
@@ -1181,6 +1192,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val block = if (action == AiAction.MODIFY && path.isNotBlank()) extractCode(raw) else null
                 val text: String = if (block != null) {
                     "已按当前文件重写，共 ${block.lines().size} 行。确认没问题就点下面「写回文件」。"
+                } else if (action == AiAction.WORKSPACE) {
+                    "$raw\n\n—— $workspaceNote"
                 } else raw.orEmpty()
                 _state.update {
                     val extra = if (action == AiAction.COMMIT && text.isNotBlank())
@@ -1220,7 +1233,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
             val result = withContext(Dispatchers.IO) {
-                runCatching { ai.chat(settingsStore.current.ai, history, text) }
+                runCatching {
+                    val cfg = settingsStore.current.ai
+                    if (settingsStore.current.aiReadProject && _state.value.hasRepo) {
+                        val pack = ProjectContext.pack(
+                            File(_state.value.repoPath),
+                            text,
+                            budget = 55_000
+                        )
+                        ai.workspace(cfg, pack.text, text, pack.fileCount)
+                    } else {
+                        ai.chat(cfg, history, text)
+                    }
+                }
             }
             result.onSuccess { reply ->
                 _state.update {

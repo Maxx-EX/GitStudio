@@ -29,5 +29,6 @@ enum class AiAction(val id: String, val title: String, val hint: String) {
     REVIEW("review", "审查改动", "找出风险点、遗漏和可读性问题"),
     README("readme", "生成 README", "按仓库文件结构起草项目说明"),
     MODIFY("modify", "改代码", "按输入框的要求重写当前文件，可一键写回"),
-    PROJECT("project", "项目体检", "把整个仓库的画像交给模型，按架构/风险/建议三段分析")
+    PROJECT("project", "项目体检", "把整个仓库的画像交给模型，按架构/风险/建议三段分析"),
+    WORKSPACE("workspace", "读整个项目", "把项目文件正文按相关度装进上下文，回答关于全仓代码的问题")
 }

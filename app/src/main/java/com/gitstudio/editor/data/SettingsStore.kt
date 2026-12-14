@@ -27,7 +27,9 @@ data class AppSettings(
     val author: String = "",
     val email: String = "",
     val remote: RemoteConfig = RemoteConfig(),
-    val ai: AiConfig = AiConfig()
+    val ai: AiConfig = AiConfig(),
+    /** 助手每次问答是否把整个项目正文装进上下文 */
+    val aiReadProject: Boolean = true
 )
 
 /**
@@ -101,7 +103,8 @@ class SettingsStore(context: Context) {
             author = prefs.getString("author", "") ?: "",
             email = prefs.getString("email", "") ?: "",
             remote = remote,
-            ai = ai
+            ai = ai,
+            aiReadProject = prefs.getBoolean("aiReadProject", true)
         )
     }
 
@@ -123,6 +126,7 @@ class SettingsStore(context: Context) {
             .putInt("backupKeepDays", next.backupKeepDays)
             .putBoolean("tabletLandscape", next.tabletLandscape)
             .putBoolean("lockPortraitPhone", next.lockPortraitPhone)
+            .putBoolean("aiReadProject", next.aiReadProject)
             .putString("author", next.author)
             .putString("email", next.email)
             .apply()

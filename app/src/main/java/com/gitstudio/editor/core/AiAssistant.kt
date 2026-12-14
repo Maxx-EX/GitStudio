@@ -141,6 +141,41 @@ class AiAssistant(private val client: AiClient = AiClient()) {
         ).trim()
     }
 
+    /**
+     * 带项目全文的问答：上下文是一份「文件树 + 若干文件正文」的打包结果。
+     * 模型被要求引用具体文件路径，答不出来就说不知道，不许瞎编。
+     */
+    fun workspace(
+        cfg: AiConfig,
+        context: String,
+        question: String,
+        fileCount: Int
+    ): String {
+        if (!cfg.ready) return "还没配置密钥。去设置里填接口地址和密钥，我才能真正读代码。"
+        if (context.isBlank()) return "仓库里没读到可读的文本文件，确认一下是不是还没打开仓库。"
+
+        val ask = question.ifBlank {
+            "先给一份完整的项目地图：模块划分、每个模块的职责、关键文件、数据流向，最后指出三个最该改的地方。"
+        }
+        val prompt = buildString {
+            appendLine("下面是仓库 ${fileCount} 个文件的正文（超长文件已截断）：")
+            appendLine(context)
+            appendLine()
+            appendLine("用户的问题：")
+            appendLine(ask)
+        }
+        return client.chat(
+            cfg,
+            listOf(
+                "system" to "你是这个仓库的开发者，能直接读到下面所有文件的内容。" +
+                    "回答必须落在真实存在的文件上：引用时写 路径:行号 或 路径（函数名）。" +
+                    "上下文里没有的东西不要猜，找不到就直说没看到。" +
+                    "中文回答，先给结论，再给依据；涉及改法时给出可直接粘贴的代码片段。",
+                "user" to prompt
+            )
+        ).trim()
+    }
+
     fun chat(cfg: AiConfig, history: List<AiBubble>, input: String): String {
         if (!cfg.ready) {
             return "还没配置密钥，现在只能做本地分析。\n\n" +

@@ -1,6 +1,8 @@
 package com.gitstudio.editor.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +29,7 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material3.CircularProgressIndicator
@@ -120,6 +123,30 @@ fun AiScreen(
                     color = palette.textTertiary
                 )
             }
+            // 读项目开关：开着时每句话都会带上仓库文件正文
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (settings.aiReadProject) palette.primarySoft else palette.surfaceSunken)
+                    .clickable { vm.updateSettings { it.copy(aiReadProject = !it.aiReadProject) } }
+                    .padding(horizontal = 9.dp, vertical = 6.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Outlined.FolderOpen,
+                        null,
+                        tint = if (settings.aiReadProject) palette.primaryDeep else palette.textTertiary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        if (settings.aiReadProject) "读项目" else "只看单文件",
+                        fontSize = 10.5.sp,
+                        color = if (settings.aiReadProject) palette.primaryDeep else palette.textTertiary
+                    )
+                }
+            }
+            Spacer(Modifier.width(4.dp))
             IconButton(onClick = onOpenSessions) {
                 Icon(
                     Icons.Outlined.Forum,
