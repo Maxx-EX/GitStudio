@@ -110,6 +110,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // 仓库
     // ------------------------------------------------------------------
 
+    /** 回到项目列表：只清空当前打开状态，不删任何文件，最近打开仍保留。 */
+    fun closeRepo() {
+        _state.update {
+            it.copy(
+                repoPath = "",
+                repoName = "",
+                branch = "main",
+                commitCount = 0,
+                changes = emptyList(),
+                commits = emptyList(),
+                branches = emptyList(),
+                files = emptyList(),
+                tabs = emptyList(),
+                activePath = null,
+                diffs = emptyMap(),
+                fileHistory = emptyList(),
+                selectedCommit = null,
+                headSha = "",
+                remoteSha = "",
+                remoteCheckedAt = 0
+            )
+        }
+        showMessage("已回到项目列表")
+    }
+
     fun openRepo(path: String, silent: Boolean = false) {
         viewModelScope.launch {
             _state.update { it.copy(loading = true, busyLabel = "读取仓库…", error = null) }

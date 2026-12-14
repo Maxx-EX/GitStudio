@@ -24,6 +24,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ArrowUpward
@@ -54,6 +56,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -85,6 +88,9 @@ import java.util.Locale
 fun RepoScreen(
     vm: MainViewModel,
     state: UiState,
+    listMode: Boolean = false,
+    onBackToList: () -> Unit = {},
+    onEnterRepo: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onOpenStats: () -> Unit,
     onOpenBranches: () -> Unit,
@@ -93,12 +99,19 @@ fun RepoScreen(
     onOpenAi: () -> Unit = {},
     onSearch: () -> Unit = {}
 ) {
-    if (!state.hasRepo) {
-        WelcomeScreen(vm, state)
+    if (!state.hasRepo || listMode) {
+        WelcomeScreen(vm, state, onEnterRepo)
         return
     }
 
     val palette = GitTheme.palette
+    var pendingUpdate by remember { mutableStateOf(false) }
+    var offerUpdate by remember { mutableStateOf(false) }
+
+    // 检查到远端有新提交时主动弹一次，用户点「稍后」就不再打扰
+    LaunchedEffect(state.remoteBehind, state.remoteChecking) {
+        if (!state.remoteChecking && state.remoteBehind == true) offerUpdate = true
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -108,7 +121,7 @@ fun RepoScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            HeaderCard(state, vm)
+            HeaderCard(state, vm, onBackToList, onRequestUpdate = { pendingUpdate = true })
         }
 
         item {
@@ -178,7 +191,8 @@ fun RepoScreen(
                 onBranches = onOpenBranches,
                 onStats = onOpenStats,
                 onSnapshots = onOpenSnapshots,
-                onSearch = onSearch
+                onSearch = onSearch,
+                onCloseRepo = { vm.closeRepo() }
             )
         }
 
@@ -228,7 +242,7 @@ fun RepoScreen(
                             RecentRow(
                                 recent = recent,
                                 active = recent.path == state.repoPath,
-                                onOpen = { vm.openRepo(recent.path) },
+                                onOpen = { vm.openRepo(recent.path); onEnterRepo() },
                                 onRemove = { vm.removeRecent(recent.path) },
                                 onTogglePin = { vm.togglePin(recent.path) }
                             )
@@ -240,10 +254,55 @@ fun RepoScreen(
 
         item { Spacer(Modifier.height(24.dp)) }
     }
+
+    if (pendingUpdate || offerUpdate) {
+        AlertDialog(
+            onDismissRequest = {
+                pendingUpdate = false
+                offerUpdate = false
+            },
+            title = { Text(if (state.remoteBehind == true) "发现远端更新" else "更新远端") },
+            text = {
+                Column {
+                    if (state.remoteSha.isNotEmpty()) {
+                        Text(
+                            "远端最新提交 ${state.remoteSha.take(7)}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.text
+                        )
+                        Spacer(Modifier.height(6.dp))
+                    }
+                    Text(
+                        "更新会把本地分支对齐到远端。当前状态会先打包成快照，并留一个 backup 分支，随时能切回来。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingUpdate = false
+                    offerUpdate = false
+                    vm.pull()
+                }) { Text("立即更新") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    pendingUpdate = false
+                    offerUpdate = false
+                }) { Text("稍后") }
+            }
+        )
+    }
 }
 
 @Composable
-private fun HeaderCard(state: UiState, vm: MainViewModel) {
+private fun HeaderCard(
+    state: UiState,
+    vm: MainViewModel,
+    onBack: () -> Unit = {},
+    onRequestUpdate: () -> Unit = {}
+) {
     val palette = GitTheme.palette
     Column(
         modifier = Modifier
@@ -264,15 +323,31 @@ private fun HeaderCard(state: UiState, vm: MainViewModel) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier
-                    .size(40.dp)
-                    .background(palette.primary, RoundedCornerShape(12.dp)),
+                    .size(34.dp)
+                    .background(palette.surface.copy(alpha = 0.9f), RoundedCornerShape(10.dp))
+                    .clickable { vm.closeRepo() },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    Icons.Outlined.Inventory2,
-                    contentDescription = null,
+                    Icons.Outlined.ArrowBack,
+                    "返回项目列表",
+                    tint = palette.primaryDeep,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .background(palette.primary, RoundedCornerShape(12.dp))
+                    .clickable { onBack() },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Outlined.ArrowBack,
+                    contentDescription = "返回项目列表",
                     tint = androidx.compose.ui.graphics.Color.White,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
             Spacer(Modifier.width(12.dp))
@@ -332,12 +407,12 @@ private fun HeaderCard(state: UiState, vm: MainViewModel) {
         }
 
         Spacer(Modifier.height(12.dp))
-        RemoteStatusRow(state, vm)
+        RemoteStatusRow(state, vm, onRequestUpdate)
     }
 }
 
 @Composable
-private fun RemoteStatusRow(state: UiState, vm: MainViewModel) {
+private fun RemoteStatusRow(state: UiState, vm: MainViewModel, onRequestUpdate: () -> Unit = {}) {
     val palette = GitTheme.palette
     val behind = state.remoteBehind
     val dotColor = when {
@@ -378,7 +453,7 @@ private fun RemoteStatusRow(state: UiState, vm: MainViewModel) {
             Spacer(Modifier.width(6.dp))
         } else if (behind == true) {
             TextButton(
-                onClick = { vm.pull() },
+                onClick = onRequestUpdate,
                 contentPadding = PaddingValues(horizontal = 10.dp)
             ) {
                 Icon(Icons.Outlined.CloudDownload, null, Modifier.size(15.dp), tint = palette.warning)
@@ -408,7 +483,8 @@ private fun QuickActions(
     onBranches: () -> Unit,
     onStats: () -> Unit,
     onSnapshots: () -> Unit,
-    onSearch: () -> Unit
+    onSearch: () -> Unit,
+    onCloseRepo: () -> Unit
 ) {
     val palette = GitTheme.palette
     val clipboard = LocalClipboardManager.current
@@ -430,6 +506,7 @@ private fun QuickActions(
         Quick("统计", Icons.Outlined.Insights, palette.secondary, palette.secondarySoft) { onStats() },
         Quick("快照备份", Icons.Outlined.Inventory2, palette.accent, palette.accentSoft) { onSnapshots() },
         Quick("项目搜索", Icons.Outlined.Search, palette.primaryDeep, palette.primarySoft) { onSearch() },
+        Quick("项目列表", Icons.Outlined.FolderOpen, palette.secondary, palette.secondarySoft) { onCloseRepo() },
         Quick("复制路径", Icons.Outlined.ContentCopy, palette.textSecondary, palette.surfaceSunken) {
             clipboard.setText(AnnotatedString(state.repoPath))
             Toast.makeText(context, "路径已复制", Toast.LENGTH_SHORT).show()
@@ -576,7 +653,7 @@ private fun RecentRow(
 }
 
 @Composable
-private fun WelcomeScreen(vm: MainViewModel, state: UiState) {
+private fun WelcomeScreen(vm: MainViewModel, state: UiState, onEnterRepo: () -> Unit = {}) {
     val palette = GitTheme.palette
     var showNew by remember { mutableStateOf(false) }
     var showClone by remember { mutableStateOf(false) }
@@ -668,7 +745,7 @@ private fun WelcomeScreen(vm: MainViewModel, state: UiState) {
                             RecentRow(
                                 recent = recent,
                                 active = false,
-                                onOpen = { vm.openRepo(recent.path) },
+                                onOpen = { vm.openRepo(recent.path); onEnterRepo() },
                                 onRemove = { vm.removeRecent(recent.path) },
                                 onTogglePin = { vm.togglePin(recent.path) }
                             )
@@ -686,6 +763,7 @@ private fun WelcomeScreen(vm: MainViewModel, state: UiState) {
             onConfirm = { name, template ->
                 showNew = false
                 vm.createRepo(name, template)
+                onEnterRepo()
             }
         )
     }
@@ -696,6 +774,7 @@ private fun WelcomeScreen(vm: MainViewModel, state: UiState) {
             onConfirm = { url, token, branch, name ->
                 showClone = false
                 vm.cloneRepo(url, token, branch, name)
+                onEnterRepo()
             }
         )
     }

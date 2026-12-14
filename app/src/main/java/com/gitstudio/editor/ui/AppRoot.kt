@@ -100,6 +100,7 @@ fun AppRoot(vm: MainViewModel) {
 
     var tab by rememberSaveable { mutableStateOf("repo") }
     var overlay by rememberSaveable { mutableStateOf<String?>(null) }
+    var listMode by rememberSaveable { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
 
     LaunchedEffect(state.message) {
@@ -147,7 +148,7 @@ fun AppRoot(vm: MainViewModel) {
                 }
             } else {
                 MainBar(
-                    repoName = if (state.hasRepo) state.repoName else "GitStudio",
+                    repoName = if (state.hasRepo && !listMode) state.repoName else "GitStudio",
                     branch = state.branch,
                     hasRepo = state.hasRepo,
                     onSettings = { overlay = "settings" },
@@ -231,6 +232,9 @@ fun AppRoot(vm: MainViewModel) {
                                     target == "repo" -> RepoScreen(
                                         vm = vm,
                                         state = state,
+                                        listMode = listMode,
+                                        onBackToList = { listMode = true },
+                                        onEnterRepo = { listMode = false },
                                         onOpenSettings = { overlay = "settings" },
                                         onOpenStats = { overlay = "stats" },
                                         onOpenBranches = { overlay = "branches" },
