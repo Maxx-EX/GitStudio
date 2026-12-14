@@ -101,19 +101,52 @@ class AiClient {
                 throw GitException(apiError?.takeIf { it.isNotBlank() }?.let { "模型返回为空：${it.take(120)}" }
                     ?: "模型没有返回内容，检查模型名是否正确")
             }
-            return content.trim()
+            return sanitize(content.trim())
         }
     }
 
+    /**
+     * 有些网关会把错误塞进 content 里返回（HTTP 200 + 错误文本），
+     * 直接显示就是一坨 trace_id。这里统一拦掉，换成能看懂的一句话。
+     */
+    private fun sanitize(raw: String): String {
+        val lowered = raw.lowercase()
+        val suspicious = raw.startsWith("{") && raw.contains("\"error\"") ||
+            lowered.contains("rate_limit_exceeded") ||
+            lowered.contains("insufficient_quota") ||
+            lowered.contains("invalid_api_key")
+        if (!suspicious) return raw
+
+        val rate = lowered.contains("rate_limit") || lowered.contains("insufficient_quota")
+        if (rate) throw GitException(
+            "这个模型现在限流了。等十几秒再点「重试上一次」，或者在设置里换一个模型、降低提问频率。"
+        )
+        if (lowered.contains("invalid_api_key")) throw GitException("密钥无效，去设置里重新填一下。")
+        throw GitException("服务端返回了错误，稍后重试；一直这样就换模型或检查接口地址。")
+    }
+
     private fun friendly(code: Int, body: String): String {
-        val detail = runCatching {
-            JSONObject(body).getJSONObject("error").optString("message")
-        }.getOrNull().orEmpty().take(120)
+        val json = runCatching { JSONObject(body) }.getOrNull()
+        val err = json?.optJSONObject("error")
+        val type = err?.optString("type").orEmpty() + err?.optString("code").orEmpty()
+        val rawDetail = err?.optString("message").orEmpty()
+        // 服务端有时把 trace_id、内部域名塞进 message，原样显示对用户没有意义
+        val detail = rawDetail
+            .takeIf { it.isNotBlank() && !it.contains("trace_id") && !it.contains("type:") && it.length <= 120 }
+            .orEmpty()
+
+        val rateLimited = type.contains("rate_limit", true) ||
+            code == 429 || code == 412 || code == 503
+        if (rateLimited) {
+            return "这个模型现在限流了（$code）。等十几秒再点「重试上一次」，" +
+                "或者在设置里换一个模型/降低提问频率。"
+        }
+
         val base = when (code) {
-            400 -> "请求被拒绝（400），可能是模型名或参数不对"
+            400 -> "请求被拒绝（400），检查模型名和参数"
             401, 403 -> "密钥无效或没有权限（$code）"
             404 -> "接口地址或模型不存在（404），确认地址以 /v1 结尾"
-            429 -> "请求太频繁或额度用尽（429）"
+            413 -> "内容太长被拒绝（413），换个更小的文件试试"
             in 500..599 -> "服务端暂时不可用（$code）"
             else -> "请求失败（$code）"
         }
@@ -127,6 +160,6 @@ class AiClient {
     )
 
     private companion object {
-        val retryableCodes = setOf(408, 429, 500, 502, 503, 504)
+        val retryableCodes = setOf(408, 412, 429, 500, 502, 503, 504)
     }
 }

@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -161,7 +162,21 @@ fun AiScreen(
                 item { AiEmptyState(palette) }
             }
             items(state.aiMessages) { bubble ->
-                AiBubbleRow(bubble) { clipboard.setText(AnnotatedString(bubble.text)) }
+                AiBubbleRow(
+                    bubble = bubble,
+                    onCopy = { clipboard.setText(AnnotatedString(bubble.text)) },
+                    onRetry = if (bubble.text.startsWith("这次没接通")) ({ vm.aiRetry() }) else null
+                )
+            }
+            if (state.aiPatch.isNotBlank()) {
+                item {
+                    PatchCard(
+                        path = state.aiPatchPath,
+                        lines = state.aiPatch.lines().size,
+                        onApply = { vm.applyAiPatch() },
+                        onDiscard = { vm.discardAiPatch() }
+                    )
+                }
             }
             if (state.aiBusy) {
                 item {
@@ -194,7 +209,14 @@ fun AiScreen(
                 ActionChip("重试上一次") { vm.aiRetry() }
             }
             AiAction.entries.forEach { action ->
-                ActionChip(action.title) { vm.aiQuick(action) }
+                ActionChip(action.title) {
+                    if (action == AiAction.MODIFY) {
+                        vm.aiQuick(action, input.trim())
+                        input = ""
+                    } else {
+                        vm.aiQuick(action)
+                    }
+                }
             }
         }
 
@@ -274,9 +296,15 @@ private fun AiEmptyState(palette: com.gitstudio.editor.ui.theme.GitPalette) {
 }
 
 @Composable
-private fun AiBubbleRow(bubble: AiBubble, onCopy: () -> Unit) {
+private fun AiBubbleRow(bubble: AiBubble, onCopy: () -> Unit, onRetry: (() -> Unit)? = null) {
     val palette = GitTheme.palette
     val isUser = bubble.role == "user"
+    val isError = !isUser && (bubble.text.startsWith("这次没接通") || bubble.text.contains("限流"))
+    val fill = when {
+        isUser -> palette.primarySoft
+        isError -> palette.accentSoft
+        else -> palette.surface
+    }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
@@ -285,7 +313,7 @@ private fun AiBubbleRow(bubble: AiBubble, onCopy: () -> Unit) {
             modifier = Modifier
                 .fillMaxWidth(0.92f)
                 .background(
-                    if (isUser) palette.primarySoft else palette.surface,
+                    fill,
                     RoundedCornerShape(
                         topStart = 14.dp,
                         topEnd = 14.dp,
@@ -295,7 +323,11 @@ private fun AiBubbleRow(bubble: AiBubble, onCopy: () -> Unit) {
                 )
                 .border(
                     1.dp,
-                    if (isUser) palette.primarySoft else palette.divider.copy(alpha = 0.7f),
+                    when {
+                        isUser -> palette.primarySoft
+                        isError -> palette.divider
+                        else -> palette.divider.copy(alpha = 0.7f)
+                    },
                     RoundedCornerShape(
                         topStart = 14.dp,
                         topEnd = 14.dp,
@@ -318,6 +350,19 @@ private fun AiBubbleRow(bubble: AiBubble, onCopy: () -> Unit) {
             )
             if (!isUser) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    if (onRetry != null) {
+                        TextButton(onClick = onRetry, contentPadding = PaddingValues(0.dp)) {
+                            Icon(
+                                Icons.Outlined.Refresh,
+                                null,
+                                tint = palette.primaryDeep,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("重试", fontSize = 11.sp, color = palette.primaryDeep)
+                        }
+                        Spacer(Modifier.width(10.dp))
+                    }
                     TextButton(onClick = onCopy, contentPadding = PaddingValues(0.dp)) {
                         Icon(
                             Icons.Outlined.ContentCopy,
@@ -329,6 +374,44 @@ private fun AiBubbleRow(bubble: AiBubble, onCopy: () -> Unit) {
                         Text("复制", fontSize = 11.sp, color = palette.textTertiary)
                     }
                 }
+            }
+        }
+    }
+}
+
+/** 改写结果待确认卡片：一眼看清文件与行数，再决定写回还是丢弃。 */
+@Composable
+private fun PatchCard(path: String, lines: Int, onApply: () -> Unit, onDiscard: () -> Unit) {
+    val palette = GitTheme.palette
+    Column(
+        Modifier
+            .fillMaxWidth(0.92f)
+            .background(palette.secondarySoft, RoundedCornerShape(16.dp))
+            .border(1.dp, palette.divider.copy(alpha = 0.8f), RoundedCornerShape(16.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+    ) {
+        Text(
+            "待写回 ${path.substringAfterLast('/')}",
+            style = MaterialTheme.typography.titleSmall,
+            color = palette.text
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            "$path · 共 $lines 行",
+            style = MaterialTheme.typography.bodySmall,
+            color = palette.textTertiary
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(
+                onClick = onApply,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.background(palette.secondary, RoundedCornerShape(12.dp))
+            ) {
+                Text("写回文件", color = palette.surface, fontSize = 13.sp)
+            }
+            TextButton(onClick = onDiscard, shape = RoundedCornerShape(12.dp)) {
+                Text("丢弃", color = palette.textTertiary, fontSize = 13.sp)
             }
         }
     }

@@ -18,7 +18,8 @@ data class AiConfig(
 data class AiBubble(
     val role: String,          // "user" / "assistant"
     val text: String,
-    val tag: String = ""       // 快捷动作来源，比如「提交信息」
+    val tag: String = "",      // 快捷动作来源，比如「提交信息」
+    val id: Long = 0L          // 用于原位替换（本地结果 → 模型补充）
 )
 
 /** AI 页面里的快捷动作 */
@@ -26,5 +27,6 @@ enum class AiAction(val id: String, val title: String, val hint: String) {
     COMMIT("commit", "写提交信息", "根据暂存改动生成一条规范的提交说明"),
     EXPLAIN("explain", "解释代码", "说明当前打开文件的结构与关键逻辑"),
     REVIEW("review", "审查改动", "找出风险点、遗漏和可读性问题"),
-    README("readme", "生成 README", "按仓库文件结构起草项目说明")
+    README("readme", "生成 README", "按仓库文件结构起草项目说明"),
+    MODIFY("modify", "改代码", "按输入框的要求重写当前文件，可一键写回")
 }

@@ -103,6 +103,27 @@ class AiAssistant(private val client: AiClient = AiClient()) {
         ).trim()
     }
 
+    /**
+     * 按指令改写整个文件：模型只回完整文件内容，外面用 ``` 包一层。
+     * 返回原样文本，交给上层解析出代码块后写回文件。
+     */
+    fun modify(cfg: AiConfig, code: String, path: String, language: String, instruction: String): String {
+        if (code.isBlank()) return "这个文件还是空的，先写点内容再改。"
+        if (!cfg.ready) {
+            return "还没配置密钥，没法真的改代码。可以先用本地动作看看结构，配好密钥再回来。"
+        }
+        val clipped = clip(code, 9000)
+        val ask = instruction.ifBlank { "在保持行为不变的前提下，整理结构、补齐必要注释、修掉明显的坏味道" }
+        return client.chat(
+            cfg,
+            listOf(
+                "system" to "你是重构执行器。收到文件与要求后，直接输出改写后的完整文件内容，" +
+                    "用单个 ``` 代码块包住，不要解释、不要省略号、不要 diff。保持原有风格与缩进。",
+                "user" to "文件：$path（$language）\n要求：$ask\n\n原内容：\n$clipped"
+            )
+        ).trim()
+    }
+
     fun chat(cfg: AiConfig, history: List<AiBubble>, input: String): String {
         if (!cfg.ready) {
             return "还没配置密钥，现在只能做本地分析。\n\n" +
@@ -126,7 +147,7 @@ class AiAssistant(private val client: AiClient = AiClient()) {
     // 本地启发式（无密钥时）
     // ------------------------------------------------------------------
 
-    private fun localCommitMessage(files: List<String>, diff: String): String {
+    fun localCommitMessage(files: List<String>, diff: String): String {
         val added = diff.lineSequence().count { it.startsWith("+") && !it.startsWith("+++") }
         val removed = diff.lineSequence().count { it.startsWith("-") && !it.startsWith("---") }
 
@@ -141,7 +162,7 @@ class AiAssistant(private val client: AiClient = AiClient()) {
         return head + "\n\n" + body + stat
     }
 
-    private fun localExplain(code: String, path: String, language: String): String {
+    fun localExplain(code: String, path: String, language: String): String {
         val lines = code.lines().size
         val funcs = Regex("""(fun|def|function|void|int|public|private|func)\s+([A-Za-z_]\w*)\s*\(""")
             .findAll(code).map { it.groupValues[2] }.distinct().take(8).toList()
@@ -161,7 +182,7 @@ class AiAssistant(private val client: AiClient = AiClient()) {
         }
     }
 
-    private fun localReview(diff: String, files: List<String>): String {
+    fun localReview(diff: String, files: List<String>): String {
         val issues = mutableListOf<String>()
         val addedLines = diff.lines().filter { it.startsWith("+") && !it.startsWith("+++") }
 
@@ -184,6 +205,23 @@ class AiAssistant(private val client: AiClient = AiClient()) {
             appendLine()
             appendLine("配置密钥后可以得到更细的逻辑级审查。")
         }
+    }
+
+    /** 本地生成 README 骨架，不依赖任何网络。 */
+    fun localReadme(repoName: String, files: List<String>): String = buildString {
+        appendLine("# $repoName")
+        appendLine()
+        appendLine("一个用 GitStudio 管理的项目。")
+        appendLine()
+        appendLine("## 文件结构")
+        appendLine()
+        files.take(120).forEach { appendLine("- `$it`") }
+        appendLine()
+        appendLine("## 开始使用")
+        appendLine()
+        appendLine("```bash")
+        appendLine("git clone <仓库地址>")
+        appendLine("```")
     }
 
     private fun clip(text: String, limit: Int): String =

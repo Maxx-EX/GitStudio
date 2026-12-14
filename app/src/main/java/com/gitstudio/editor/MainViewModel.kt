@@ -59,6 +59,8 @@ data class UiState(
     val aiMessages: List<AiBubble> = emptyList(),
     val aiBusy: Boolean = false,
     val aiLastPrompt: String? = null,
+    val aiPatchPath: String = "",
+    val aiPatch: String = "",
     val commitDraft: String = "",
     val snapshotBytes: Long = 0,
     val snapshotLatest: Long = 0,
@@ -181,6 +183,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 workspaceStore.touch(loaded.path, loaded.branch, loaded.count)
                 maybeAutoSnapshot(loaded.path, loaded.branch, loaded.count)
                 if (!silent) showMessage("已打开 ${File(loaded.path).name}")
+                // 打开仓库时静默对一次远端，状态条直接显示「有更新」而不是等用户去点
+                if (settingsStore.current.remote.url.isNotBlank()) checkRemoteUpdate(silent = true)
             }.onFailure { e ->
                 _state.update {
                     it.copy(loading = false, busyLabel = null, error = e.message ?: "打开失败")
@@ -481,7 +485,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun checkRemoteUpdate() {
+    fun checkRemoteUpdate(silent: Boolean = false) {
         val remote = settingsStore.current.remote
         if (remote.url.isBlank()) {
             _state.update { it.copy(error = "先在设置里配置仓库地址与 Token") }
@@ -502,14 +506,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         remoteCheckedAt = System.currentTimeMillis()
                     )
                 }
-                when {
-                    sha.isNullOrEmpty() -> showMessage("远端还没有这个分支")
-                    sha == _state.value.headSha -> showMessage("已是最新")
-                    else -> showMessage("远端有新提交 ${sha.take(7)}")
+                if (!silent) {
+                    when {
+                        sha.isNullOrEmpty() -> showMessage("远端还没有这个分支")
+                        sha == _state.value.headSha -> showMessage("已是最新")
+                        else -> showMessage("远端有新提交 ${sha.take(7)}")
+                    }
                 }
             }.onFailure { e ->
                 _state.update {
-                    it.copy(remoteChecking = false, error = e.message ?: "检查更新失败")
+                    it.copy(remoteChecking = false, error = if (silent) null else (e.message ?: "检查更新失败"))
                 }
             }
         }
@@ -905,7 +911,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun aiQuick(action: AiAction) {
+    fun aiQuick(action: AiAction, instruction: String = "") {
         val snapshot = _state.value
         if (_state.value.aiBusy) aiJob?.cancel()
         if (!snapshot.hasRepo && action != AiAction.README) {
@@ -954,23 +960,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             val files = snapshot.files.map { it.path }
                             ai.readme(cfg, snapshot.repoName.ifBlank { "my-project" }, files)
                         }
+                        AiAction.MODIFY -> {
+                            val tab = snapshot.tabs.firstOrNull { it.path == snapshot.activePath }
+                            if (tab == null) "还没有打开文件。去「编辑」页点开一个文件，我再改。"
+                            else {
+                                val lang = com.gitstudio.editor.editor.LanguageRegistry
+                                    .displayName(tab.path)
+                                ai.modify(cfg, tab.text, tab.path, lang, instruction)
+                            }
+                        }
                     }
                 }
             }
-            result.onSuccess { text ->
+            result.onSuccess { raw ->
+                val path = _state.value.activePath.orEmpty()
+                val block = if (action == AiAction.MODIFY && path.isNotBlank()) extractCode(raw) else null
+                val text: String = if (block != null) {
+                    "已按当前文件重写，共 ${block.lines().size} 行。确认没问题就点下面「写回文件」。"
+                } else raw.orEmpty()
                 _state.update {
                     val extra = if (action == AiAction.COMMIT && text.isNotBlank())
                         it.copy(commitDraft = text) else it
                     extra.copy(
                         aiBusy = false,
-                        aiMessages = it.aiMessages + AiBubble("assistant", text, action.title)
+                        aiMessages = it.aiMessages + AiBubble("assistant", text, action.title),
+                        aiPatchPath = if (block != null) path else it.aiPatchPath,
+                        aiPatch = block ?: it.aiPatch
                     )
                 }
             }.onFailure { e ->
                 _state.update {
                     it.copy(
                         aiBusy = false,
-                        error = e.message ?: "请求失败"
+                        aiMessages = it.aiMessages +
+                            AiBubble("assistant", "这次没接通：${e.message ?: "未知错误"}", action.title)
                     )
                 }
             }
@@ -1007,6 +1030,39 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
+    }
+
+    /** 从模型回复里抽出第一个围栏代码块。 */
+    private fun extractCode(raw: String): String? {
+        val m = Regex("```[^\\n]*\\n([\\s\\S]*?)```").find(raw) ?: return null
+        val body = m.groupValues[1].trimEnd()
+        return body.ifBlank { null }
+    }
+
+    /** 把助手生成的整份文件写回磁盘，并同步已打开的标签。 */
+    fun applyAiPatch() {
+        val state = _state.value
+        val path = state.aiPatchPath
+        val content = state.aiPatch
+        if (path.isBlank() || content.isBlank()) return
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching { engine.writeFile(state.repoPath, path, content) }.isSuccess
+            }
+            _state.update {
+                if (!ok) it.copy(error = "写回失败，检查文件权限")
+                else it.copy(
+                    aiPatch = "",
+                    aiPatchPath = "",
+                    tabs = it.tabs.map { t -> if (t.path == path) t.copy(text = content, original = content) else t }
+                )
+            }
+            if (ok) refresh()
+        }
+    }
+
+    fun discardAiPatch() {
+        _state.update { it.copy(aiPatch = "", aiPatchPath = "") }
     }
 
     fun aiClear() {

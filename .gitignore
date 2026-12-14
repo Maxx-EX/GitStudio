@@ -13,3 +13,7 @@ app/src/main/cpp/*_bin
 .build-logs/
 local.properties
 *.apk
+
+# 发行签名（本机保留）
+keystore.properties
+*.jks

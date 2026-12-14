@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -12,8 +14,8 @@ android {
         applicationId = "com.gitstudio.editor"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.8.0"
+        versionCode = 9
+        versionName = "0.9.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
@@ -63,12 +65,29 @@ android {
         resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "/META-INF/DEPENDENCIES")
     }
 
+    // 发行签名：证书信息放在项目根目录 keystore.properties（已 gitignore）
+    val keyPropsFile = rootProject.file("keystore.properties")
+    val keyProps = Properties().apply {
+        if (keyPropsFile.exists()) keyPropsFile.inputStream().use { load(it) }
+    }
+    signingConfigs {
+        create("release") {
+            if (keyPropsFile.exists()) {
+                storeFile = rootProject.file(keyProps.getProperty("storeFile"))
+                storePassword = keyProps.getProperty("storePassword")
+                keyAlias = keyProps.getProperty("keyAlias")
+                keyPassword = keyProps.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // 自用分发：用 debug 证书签名，保证能直接安装
-            signingConfig = signingConfigs.getByName("debug")
-            isMinifyEnabled = true
-            isShrinkResources = true
+            // 发行版：独立证书签名；关闭 R8 以保证原生库与反射调用稳定
+            signingConfig = if (keyPropsFile.exists()) signingConfigs.getByName("release")
+            else signingConfigs.getByName("debug")
+            isMinifyEnabled = false
+            isShrinkResources = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
         debug {
