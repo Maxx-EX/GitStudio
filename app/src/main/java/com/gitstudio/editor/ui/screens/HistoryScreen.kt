@@ -24,12 +24,16 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Label
 import androidx.compose.material.icons.outlined.Restore
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -61,6 +65,15 @@ import java.util.Locale
 fun HistoryScreen(vm: MainViewModel, state: UiState) {
     val palette = GitTheme.palette
     var selected by remember { mutableStateOf<CommitInfo?>(null) }
+    var query by remember { mutableStateOf("") }
+    val commits = remember(state.commits, query) {
+        if (query.isBlank()) state.commits
+        else state.commits.filter {
+            it.summary.contains(query, true) ||
+                it.author.contains(query, true) ||
+                it.sha.startsWith(query, true)
+        }
+    }
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val clipboard = LocalClipboardManager.current
 
@@ -83,15 +96,38 @@ fun HistoryScreen(vm: MainViewModel, state: UiState) {
             Pill("${state.commitCount} 次提交", palette.primaryDeep, palette.primarySoft)
         }
 
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = { Text("按描述、作者或 SHA 过滤") },
+            leadingIcon = { Icon(Icons.Outlined.Search, null, Modifier.size(18.dp)) },
+            trailingIcon = {
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { query = "" }) {
+                        Icon(Icons.Outlined.Close, "清空", Modifier.size(16.dp))
+                    }
+                }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+        )
+        Spacer(Modifier.height(8.dp))
+
         LazyColumn(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
-            items(state.commits, key = { it.sha }) { commit ->
+            items(commits, key = { it.sha }) { commit ->
                 CommitTimelineRow(commit) { selected = commit }
             }
-            if (state.commits.isEmpty()) {
-                item { EmptyHint("还没有提交", "去「更改」页完成第一次提交") }
+            if (commits.isEmpty()) {
+                item {
+                    EmptyHint(
+                        if (query.isBlank()) "还没有提交" else "没有匹配的提交",
+                        if (query.isBlank()) "去「更改」页完成第一次提交" else "换个关键词试试"
+                    )
+                }
             }
             item { Spacer(Modifier.height(24.dp)) }
         }

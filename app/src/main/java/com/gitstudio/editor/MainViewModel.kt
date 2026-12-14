@@ -58,8 +58,18 @@ data class UiState(
     val aiBusy: Boolean = false,
     val commitDraft: String = "",
     val snapshotBytes: Long = 0,
-    val snapshotLatest: Long = 0
+    val snapshotLatest: Long = 0,
+    val headSha: String = "",
+    val remoteSha: String = "",
+    val remoteCheckedAt: Long = 0,
+    val remoteChecking: Boolean = false
 ) {
+    /** null = 还没检查过；true/false = 远端是否存在更新的提交。 */
+    val remoteBehind: Boolean? get() = when {
+        remoteSha.isEmpty() -> null
+        headSha.isEmpty() -> null
+        else -> remoteSha != headSha
+    }
     val hasRepo: Boolean get() = repoPath.isNotEmpty()
     val stagedCount: Int get() = changes.count { it.isStaged }
     val changedCount: Int get() = changes.size
@@ -116,7 +126,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val branch = branches.firstOrNull { it.isHead }?.name ?: "main"
                     val files = engine.files(path)
                     val count = engine.commitCount(path)
-                    Loaded(path, changes, commits, branches, branch, files, count)
+                    Loaded(path, changes, commits, branches, branch, files, count, engine.headSha(path))
                 }
             }
 
@@ -244,7 +254,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         engine.branches(path),
                         engine.currentBranch(path),
                         engine.files(path),
-                        engine.commitCount(path)
+                        engine.commitCount(path),
+                        engine.headSha(path)
                     )
                 }
             }
@@ -257,6 +268,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         branch = loaded.branch,
                         files = loaded.files,
                         commitCount = loaded.count,
+                        headSha = loaded.head,
                         loading = false
                     )
                 }
@@ -373,7 +385,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching { engine.push(repo(), remote, current.branch) }
             }
             result.onSuccess { msg ->
-                _state.update { it.copy(loading = false, busyLabel = null) }
+                _state.update {
+                    it.copy(
+                        loading = false,
+                        busyLabel = null,
+                        remoteSha = it.headSha,
+                        remoteCheckedAt = System.currentTimeMillis()
+                    )
+                }
                 showMessage(msg)
                 refresh()
             }.onFailure { e ->
@@ -412,6 +431,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }.onFailure { e ->
                 _state.update {
                     it.copy(loading = false, busyLabel = null, error = e.message ?: "拉取失败")
+                }
+            }
+        }
+    }
+
+    fun checkRemoteUpdate() {
+        val remote = settingsStore.current.remote
+        if (remote.url.isBlank()) {
+            _state.update { it.copy(error = "先在设置里配置仓库地址与 Token") }
+            return
+        }
+        val branch = _state.value.branch.ifBlank { remote.branch.ifBlank { "main" } }
+        if (_state.value.remoteChecking) return
+        viewModelScope.launch {
+            _state.update { it.copy(remoteChecking = true) }
+            val result = withContext(Dispatchers.IO) {
+                runCatching { engine.remoteHead(remote, branch) }
+            }
+            result.onSuccess { sha ->
+                _state.update {
+                    it.copy(
+                        remoteChecking = false,
+                        remoteSha = sha.orEmpty(),
+                        remoteCheckedAt = System.currentTimeMillis()
+                    )
+                }
+                when {
+                    sha.isNullOrEmpty() -> showMessage("远端还没有这个分支")
+                    sha == _state.value.headSha -> showMessage("已是最新")
+                    else -> showMessage("远端有新提交 ${sha.take(7)}")
+                }
+            }.onFailure { e ->
+                _state.update {
+                    it.copy(remoteChecking = false, error = e.message ?: "检查更新失败")
                 }
             }
         }
@@ -1081,6 +1134,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val branches: List<BranchInfo>,
         val branch: String,
         val files: List<FileNode>,
-        val count: Int
+        val count: Int,
+        val head: String
     )
 }

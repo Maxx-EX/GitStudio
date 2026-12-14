@@ -205,6 +205,16 @@ class GitEngine(context: Context) {
     }
 
     /** 读取远端引用广告，返回 "sha<TAB>ref" 文本 */
+    /** 只读探测远端分支头，不下载对象，用于「检查更新」。 */
+    fun remoteHead(remote: RemoteConfig, branch: String): String? {
+        val base = normalizeBaseUrl(remote.url)
+        val refs = discover(base, remote.token, "upload-pack")
+        return refs.lineSequence()
+            .map { it.split('\t') }
+            .firstOrNull { it.size == 2 && it[1] == "refs/heads/$branch" }
+            ?.get(0)
+    }
+
     private fun discover(base: String, token: String, service: String): String {
         val url = "$base/info/refs?service=git-$service"
         client.newCall(requestBuilder(url, token).get().build()).execute().use { resp ->

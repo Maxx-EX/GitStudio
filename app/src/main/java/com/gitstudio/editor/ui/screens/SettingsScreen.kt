@@ -43,6 +43,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -70,11 +71,12 @@ import com.gitstudio.editor.ui.theme.Ink
 import com.gitstudio.editor.ui.theme.InkDark
 import com.gitstudio.editor.ui.theme.InkEye
 
-private const val VERSION_NAME = "0.3.0"
+private const val VERSION_NAME = "0.4.0"
 
 @Composable
 fun SettingsScreen(vm: MainViewModel, settings: AppSettings) {
     val palette = GitTheme.palette
+    val context = androidx.compose.ui.platform.LocalContext.current
 
     var author by remember(settings.author) { mutableStateOf(settings.author) }
     var email by remember(settings.email) { mutableStateOf(settings.email) }
@@ -338,6 +340,25 @@ fun SettingsScreen(vm: MainViewModel, settings: AppSettings) {
                             },
                             shape = RoundedCornerShape(12.dp)
                         ) { Text("测试连接") }
+                    }
+                    if (url.startsWith("http")) {
+                        Spacer(Modifier.height(8.dp))
+                        TextButton(
+                            onClick = {
+                                runCatching {
+                                    val intent = android.content.Intent(
+                                        android.content.Intent.ACTION_VIEW,
+                                        android.net.Uri.parse(url.removeSuffix(".git"))
+                                    )
+                                    context.startActivity(intent)
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 4.dp)
+                        ) {
+                            Icon(Icons.Outlined.Link, null, Modifier.size(15.dp), tint = palette.primaryDeep)
+                            Spacer(Modifier.width(4.dp))
+                            Text("在浏览器打开", fontSize = 12.sp, color = palette.primaryDeep)
+                        }
                     }
                 }
             }

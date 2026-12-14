@@ -42,7 +42,9 @@ import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.Sell
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -326,6 +328,71 @@ private fun HeaderCard(state: UiState, vm: MainViewModel) {
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
             ) {
                 Icon(Icons.Outlined.Refresh, null, Modifier.size(16.dp))
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        RemoteStatusRow(state, vm)
+    }
+}
+
+@Composable
+private fun RemoteStatusRow(state: UiState, vm: MainViewModel) {
+    val palette = GitTheme.palette
+    val behind = state.remoteBehind
+    val dotColor = when {
+        state.remoteChecking -> palette.textTertiary
+        behind == true -> palette.warning
+        behind == false -> palette.secondary
+        else -> palette.textTertiary
+    }
+    val text = when {
+        state.remoteChecking -> "正在检查远端…"
+        behind == true -> "远端有新提交 ${state.remoteSha.take(7)}"
+        behind == false -> "远端已是最新"
+        else -> "还没检查远端更新"
+    }
+
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(palette.surface.copy(alpha = 0.72f), RoundedCornerShape(12.dp))
+            .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(7.dp).background(dotColor, CircleShape))
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text,
+            style = MaterialTheme.typography.bodySmall,
+            color = if (behind == true) palette.warning else palette.textSecondary,
+            modifier = Modifier.weight(1f),
+            maxLines = 1
+        )
+        if (state.remoteChecking) {
+            CircularProgressIndicator(
+                color = palette.primary,
+                strokeWidth = 1.8.dp,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+        } else if (behind == true) {
+            TextButton(
+                onClick = { vm.pull() },
+                contentPadding = PaddingValues(horizontal = 10.dp)
+            ) {
+                Icon(Icons.Outlined.CloudDownload, null, Modifier.size(15.dp), tint = palette.warning)
+                Spacer(Modifier.width(4.dp))
+                Text("更新", fontSize = 12.sp, color = palette.warning)
+            }
+        } else {
+            TextButton(
+                onClick = { vm.checkRemoteUpdate() },
+                contentPadding = PaddingValues(horizontal = 10.dp)
+            ) {
+                Icon(Icons.Outlined.Refresh, null, Modifier.size(15.dp), tint = palette.primaryDeep)
+                Spacer(Modifier.width(4.dp))
+                Text("检查", fontSize = 12.sp, color = palette.primaryDeep)
             }
         }
     }

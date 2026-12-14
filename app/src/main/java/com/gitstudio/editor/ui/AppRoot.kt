@@ -43,6 +43,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -125,7 +126,22 @@ fun AppRoot(vm: MainViewModel) {
                         "search" -> "搜索"
                         else -> ""
                     },
-                    onBack = { overlay = null }
+                    onBack = { overlay = null },
+                    trailing = {
+                        if (overlay == "settings") {
+                            TextButton(onClick = { overlay = null }) {
+                                Text("完成", color = palette.primaryDeep)
+                            }
+                        } else {
+                            BarIcon(
+                                Icons.Outlined.Settings,
+                                "设置",
+                                enabled = true,
+                                tint = palette.textSecondary,
+                                onClick = { overlay = "settings" }
+                            )
+                        }
+                    }
                 )
             } else {
                 MainBar(
@@ -322,11 +338,17 @@ private fun MainBar(
     onSearch: () -> Unit
 ) {
     val palette = GitTheme.palette
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .background(palette.background),
+        contentAlignment = Alignment.Center
+    ) {
     Row(
         modifier = Modifier
+            .widthIn(max = 1120.dp)
             .fillMaxWidth()
-            .background(palette.background)
-            .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 6.dp),
+            .padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
@@ -364,6 +386,7 @@ private fun MainBar(
         Spacer(Modifier.width(6.dp))
         BarIcon(Icons.Outlined.Settings, "设置", enabled = true, tint = palette.textSecondary, onClick = onSettings)
     }
+    }
 }
 
 @Composable
@@ -393,19 +416,32 @@ private fun BarIcon(
 }
 
 @Composable
-private fun OverlayBar(title: String, onBack: () -> Unit) {
+private fun OverlayBar(
+    title: String,
+    onBack: () -> Unit,
+    trailing: @Composable () -> Unit = {}
+) {
     val palette = GitTheme.palette
-    Row(
-        modifier = Modifier
+    Box(
+        Modifier
             .fillMaxWidth()
-            .background(palette.background)
-            .padding(horizontal = 6.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .background(palette.background),
+        contentAlignment = Alignment.Center
     ) {
-        IconButton(onClick = onBack) {
-            Icon(Icons.Outlined.ArrowBack, "返回", tint = palette.textSecondary)
+        Row(
+            modifier = Modifier
+                .widthIn(max = 1120.dp)
+                .fillMaxWidth()
+                .padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.Outlined.ArrowBack, "返回", tint = palette.text)
+            }
+            Text(title, style = MaterialTheme.typography.titleMedium, color = palette.text)
+            Spacer(Modifier.weight(1f))
+            trailing()
         }
-        Text(title, style = MaterialTheme.typography.titleMedium, color = palette.text)
     }
 }
 
