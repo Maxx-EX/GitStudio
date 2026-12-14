@@ -17,7 +17,9 @@ import com.gitstudio.editor.data.FileNode
 import com.gitstudio.editor.data.GitException
 import com.gitstudio.editor.data.ProjectTemplate
 import com.gitstudio.editor.data.RemoteConfig
+import com.gitstudio.editor.data.IgnorePresets
 import com.gitstudio.editor.data.RepoSummary
+import com.gitstudio.editor.data.SearchHit
 import com.gitstudio.editor.data.SettingsStore
 import com.gitstudio.editor.data.SnapshotMeta
 import com.gitstudio.editor.data.SnapshotStore
@@ -934,6 +936,109 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun removeRecent(path: String) {
         workspaceStore.remove(path)
         _state.update { it.copy(recents = workspaceStore.list()) }
+    }
+
+    fun togglePin(path: String) {
+        val pinned = workspaceStore.togglePin(path)
+        _state.update { it.copy(recents = workspaceStore.list()) }
+        showMessage(if (pinned) "已置顶 ${File(path).name}" else "已取消置顶")
+    }
+
+    // ------------------------------------------------------------------
+    // 项目内搜索
+    // ------------------------------------------------------------------
+
+    fun searchRepo(query: String, onResult: (List<SearchHit>) -> Unit) {
+        val q = query.trim()
+        val root = repo()
+        if (root.isEmpty() || q.length < 1) {
+            onResult(emptyList())
+            return
+        }
+        viewModelScope.launch {
+            val hits = withContext(Dispatchers.IO) {
+                val base = File(root)
+                val out = mutableListOf<SearchHit>()
+                runCatching {
+                    base.walkTopDown()
+                        .onEnter { it.name != ".git" && it.name != "build" && it.name != ".gradle" && it.name != "node_modules" }
+                        .filter { it.isFile && it.length() in 1..(512 * 1024) }
+                        .take(3000)
+                        .forEach { file ->
+                            if (out.size >= 80) return@forEach
+                            val rel = file.relativeTo(base).path
+                            if (rel.contains(q, ignoreCase = true)) {
+                                out += SearchHit(rel, 0, rel)
+                                return@forEach
+                            }
+                            runCatching {
+                                file.useLines { lines ->
+                                    var no = 0
+                                    for (line in lines) {
+                                        no++
+                                        if (line.contains(q, ignoreCase = true)) {
+                                            out += SearchHit(rel, no, line.trim().take(140))
+                                            if (out.size >= 80) return@useLines
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+                out.sortedWith(compareBy({ it.line != 0 }, { it.path }))
+            }
+            onResult(hits)
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 忽略规则与批量还原
+    // ------------------------------------------------------------------
+
+    fun appendIgnore(preset: String) {
+        if (repo().isEmpty()) {
+            showMessage("先打开一个仓库")
+            return
+        }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                val body = IgnorePresets.body(preset)
+                if (body.isNotBlank()) {
+                    val file = File(repo(), ".gitignore")
+                    val existing = if (file.exists()) file.readText() else ""
+                    file.writeText(
+                        buildString {
+                            append(existing.trimEnd())
+                            if (existing.isNotBlank()) append("\n\n")
+                            append("# ").append(preset).append('\n')
+                            append(body.trimEnd()).append('\n')
+                        }
+                    )
+                }
+            }
+            showMessage("已写入「$preset」忽略规则")
+            refresh()
+        }
+    }
+
+    fun discardAll() {
+        if (repo().isEmpty()) return
+        viewModelScope.launch {
+            val paths = _state.value.changes.filter { !it.isStaged }.map { it.path }
+            if (paths.isEmpty()) {
+                showMessage("没有未暂存的改动")
+                return@launch
+            }
+            val result = withContext(Dispatchers.IO) {
+                runCatching { paths.forEach { engine.discard(repo(), it) } }
+            }
+            result.onSuccess {
+                showMessage("已还原 ${paths.size} 个文件")
+                refresh()
+            }.onFailure { e ->
+                _state.update { it.copy(error = e.message ?: "还原失败") }
+            }
+        }
     }
 
     // ------------------------------------------------------------------

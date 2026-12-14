@@ -80,6 +80,12 @@
 | 49 | 备份总览与批量校验 | ✔ | `SnapshotsScreen`、`verifyAllSnapshots` |
 | 50 | 整包导出全部快照 | ✔ | `exportAllSnapshots` |
 
+| 51 | 项目内搜索（文件名 + 内容，带行号） | ✔ | 顶部放大镜，`MainViewModel.searchRepo` |
+| 52 | 仓库置顶 | ✔ | `WorkspaceStore.togglePin`，置顶排在最前 |
+| 53 | 忽略规则预设 | ✔ | `IgnorePresets`，Android / Node / Python / C / Java / 编辑器 |
+| 54 | 一键还原未暂存改动 | ✔ | `discardAll`，带确认 |
+| 55 | 横屏 / 平板布局 | ✔ | 宽屏切左侧导航栏，内容限宽 1120dp |
+
 ## 内核自测覆盖
 
 `tests/core_test.c` 串起完整生命周期：

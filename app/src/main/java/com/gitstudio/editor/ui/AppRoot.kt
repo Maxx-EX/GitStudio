@@ -5,13 +5,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -25,6 +29,7 @@ import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Insights
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -47,6 +52,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
@@ -62,6 +68,7 @@ import com.gitstudio.editor.ui.screens.ChangesScreen
 import com.gitstudio.editor.ui.screens.EditorScreen
 import com.gitstudio.editor.ui.screens.HistoryScreen
 import com.gitstudio.editor.ui.screens.RepoScreen
+import com.gitstudio.editor.ui.screens.SearchScreen
 import com.gitstudio.editor.ui.screens.SettingsScreen
 import com.gitstudio.editor.ui.screens.SnapshotsScreen
 import com.gitstudio.editor.ui.screens.StatsScreen
@@ -102,6 +109,9 @@ fun AppRoot(vm: MainViewModel) {
 
     BackHandler(enabled = overlay != null) { overlay = null }
 
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val wide = maxWidth >= 700.dp
+
     Scaffold(
         containerColor = palette.background,
         topBar = {
@@ -112,6 +122,7 @@ fun AppRoot(vm: MainViewModel) {
                         "stats" -> "统计"
                         "branches" -> "分支"
                         "ai" -> "助手"
+                        "search" -> "搜索"
                         else -> ""
                     },
                     onBack = { overlay = null }
@@ -123,12 +134,13 @@ fun AppRoot(vm: MainViewModel) {
                     hasRepo = state.hasRepo,
                     onSettings = { overlay = "settings" },
                     onStats = { overlay = "stats" },
-                    onAi = { overlay = "ai" }
+                    onAi = { overlay = "ai" },
+                    onSearch = { overlay = "search" }
                 )
             }
         },
         bottomBar = {
-            if (overlay == null) {
+            if (overlay == null && !wide) {
                 Box(
                     Modifier
                         .fillMaxWidth()
@@ -190,16 +202,36 @@ fun AppRoot(vm: MainViewModel) {
             }
         }
     ) { padding ->
-        Box(
+        Row(
             Modifier
                 .fillMaxSize()
                 .padding(padding)
         ) {
+            if (wide && overlay == null) {
+                SideRail(current = tab) { tab = it }
+            }
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                contentAlignment = Alignment.TopCenter
+            ) {
+            Box(
+                Modifier
+                    .widthIn(max = 1120.dp)
+                    .fillMaxWidth()
+                    .fillMaxHeight()
+            ) {
             when {
                 overlay == "settings" -> SettingsScreen(vm, settings)
                 overlay == "stats" -> StatsScreen(state)
                 overlay == "branches" -> BranchesScreen(vm, state)
                 overlay == "ai" -> AiScreen(vm, state, settings) { overlay = "settings" }
+                overlay == "search" -> SearchScreen(vm, state) { path ->
+                    vm.openFile(path)
+                    tab = "editor"
+                    overlay = null
+                }
                 else -> when (tab) {
                     "repo" -> RepoScreen(
                         vm = vm,
@@ -209,7 +241,8 @@ fun AppRoot(vm: MainViewModel) {
                         onOpenBranches = { overlay = "branches" },
                         onOpenSnapshots = { tab = "snapshots" },
                         onGoChanges = { tab = "changes" },
-                        onOpenAi = { overlay = "ai" }
+                        onOpenAi = { overlay = "ai" },
+                        onSearch = { overlay = "search" }
                     )
                     "changes" -> ChangesScreen(vm, state, settings.fontSize)
                     "editor" -> EditorScreen(vm, state, settings)
@@ -220,6 +253,59 @@ fun AppRoot(vm: MainViewModel) {
 
             if (state.loading) {
                 BusyOverlay(state.busyLabel ?: "处理中…")
+            }
+            }
+            }
+        }
+    }
+    }
+}
+
+@Composable
+private fun SideRail(current: String, onSelect: (String) -> Unit) {
+    val palette = GitTheme.palette
+    Column(
+        Modifier
+            .fillMaxHeight()
+            .padding(start = 12.dp, top = 8.dp, bottom = 12.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = palette.surface,
+            tonalElevation = 0.dp,
+            shadowElevation = 6.dp
+        ) {
+            Column(
+                Modifier
+                    .padding(8.dp)
+                    .fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                tabs.forEach { item ->
+                    val active = current == item.id
+                    Column(
+                        Modifier
+                            .width(56.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (active) palette.primarySoft else Color.Transparent)
+                            .clickable { onSelect(item.id) }
+                            .padding(vertical = 9.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(
+                            item.icon,
+                            item.label,
+                            tint = if (active) palette.primaryDeep else palette.textTertiary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            item.label,
+                            fontSize = 10.sp,
+                            color = if (active) palette.primaryDeep else palette.textTertiary
+                        )
+                    }
+                }
             }
         }
     }
@@ -232,7 +318,8 @@ private fun MainBar(
     hasRepo: Boolean,
     onSettings: () -> Unit,
     onStats: () -> Unit,
-    onAi: () -> Unit
+    onAi: () -> Unit,
+    onSearch: () -> Unit
 ) {
     val palette = GitTheme.palette
     Row(
@@ -269,30 +356,39 @@ private fun MainBar(
             Pill(branch, palette.primaryDeep, palette.primarySoft)
         }
         Spacer(Modifier.weight(1f))
-        IconButton(onClick = onAi) {
-            Icon(
-                Icons.Outlined.AutoAwesome,
-                "助手",
-                tint = palette.primaryDeep,
-                modifier = Modifier.size(19.dp)
-            )
-        }
-        IconButton(onClick = onStats, enabled = hasRepo) {
-            Icon(
-                Icons.Outlined.Insights,
-                "统计",
-                tint = if (hasRepo) palette.textSecondary else palette.textTertiary,
-                modifier = Modifier.size(20.dp)
-            )
-        }
-        IconButton(onClick = onSettings) {
-            Icon(
-                Icons.Outlined.Settings,
-                "设置",
-                tint = palette.textSecondary,
-                modifier = Modifier.size(20.dp)
-            )
-        }
+        BarIcon(Icons.Outlined.Search, "搜索", enabled = hasRepo, tint = palette.textSecondary, onClick = onSearch)
+        Spacer(Modifier.width(6.dp))
+        BarIcon(Icons.Outlined.AutoAwesome, "助手", enabled = true, tint = palette.primaryDeep, onClick = onAi)
+        Spacer(Modifier.width(6.dp))
+        BarIcon(Icons.Outlined.Insights, "统计", enabled = hasRepo, tint = palette.textSecondary, onClick = onStats)
+        Spacer(Modifier.width(6.dp))
+        BarIcon(Icons.Outlined.Settings, "设置", enabled = true, tint = palette.textSecondary, onClick = onSettings)
+    }
+}
+
+@Composable
+private fun BarIcon(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean,
+    tint: Color,
+    onClick: () -> Unit
+) {
+    val palette = GitTheme.palette
+    Box(
+        Modifier
+            .size(34.dp)
+            .background(if (enabled) palette.surface else palette.surfaceSunken, RoundedCornerShape(11.dp))
+            .border(1.dp, palette.divider.copy(alpha = 0.6f), RoundedCornerShape(11.dp))
+            .clickable(enabled = enabled) { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            icon,
+            label,
+            tint = if (enabled) tint else palette.textTertiary.copy(alpha = 0.6f),
+            modifier = Modifier.size(17.dp)
+        )
     }
 }
 

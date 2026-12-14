@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowDownward
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Close
@@ -34,6 +36,9 @@ import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.Sell
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.AlertDialog
@@ -53,10 +58,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.widget.Toast
 import com.gitstudio.editor.MainViewModel
 import com.gitstudio.editor.UiState
 import com.gitstudio.editor.data.CommitInfo
@@ -79,7 +88,8 @@ fun RepoScreen(
     onOpenBranches: () -> Unit,
     onOpenSnapshots: () -> Unit,
     onGoChanges: () -> Unit,
-    onOpenAi: () -> Unit = {}
+    onOpenAi: () -> Unit = {},
+    onSearch: () -> Unit = {}
 ) {
     if (!state.hasRepo) {
         WelcomeScreen(vm, state)
@@ -165,7 +175,8 @@ fun RepoScreen(
                 onTag = { vm.createTag("v" + dateStamp(), "") },
                 onBranches = onOpenBranches,
                 onStats = onOpenStats,
-                onSnapshots = onOpenSnapshots
+                onSnapshots = onOpenSnapshots,
+                onSearch = onSearch
             )
         }
 
@@ -216,7 +227,8 @@ fun RepoScreen(
                                 recent = recent,
                                 active = recent.path == state.repoPath,
                                 onOpen = { vm.openRepo(recent.path) },
-                                onRemove = { vm.removeRecent(recent.path) }
+                                onRemove = { vm.removeRecent(recent.path) },
+                                onTogglePin = { vm.togglePin(recent.path) }
                             )
                         }
                     }
@@ -328,9 +340,12 @@ private fun QuickActions(
     onTag: () -> Unit,
     onBranches: () -> Unit,
     onStats: () -> Unit,
-    onSnapshots: () -> Unit
+    onSnapshots: () -> Unit,
+    onSearch: () -> Unit
 ) {
     val palette = GitTheme.palette
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     data class Quick(
         val label: String,
         val icon: androidx.compose.ui.graphics.vector.ImageVector,
@@ -346,11 +361,18 @@ private fun QuickActions(
         Quick("打个标签", Icons.Outlined.Sell, palette.accent, palette.accentSoft) { onTag() },
         Quick("分支管理", Icons.Outlined.AccountTree, palette.primaryDeep, palette.primarySoft) { onBranches() },
         Quick("统计", Icons.Outlined.Insights, palette.secondary, palette.secondarySoft) { onStats() },
-        Quick("快照备份", Icons.Outlined.Inventory2, palette.accent, palette.accentSoft) { onSnapshots() }
+        Quick("快照备份", Icons.Outlined.Inventory2, palette.accent, palette.accentSoft) { onSnapshots() },
+        Quick("项目搜索", Icons.Outlined.Search, palette.primaryDeep, palette.primarySoft) { onSearch() },
+        Quick("复制路径", Icons.Outlined.ContentCopy, palette.textSecondary, palette.surfaceSunken) {
+            clipboard.setText(AnnotatedString(state.repoPath))
+            Toast.makeText(context, "路径已复制", Toast.LENGTH_SHORT).show()
+        }
     )
 
+    BoxWithConstraints {
+    val perRow = if (maxWidth >= 560.dp) 5 else 3
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        actions.chunked(3).forEach { row ->
+        actions.chunked(perRow).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { item ->
                     Column(
@@ -379,9 +401,10 @@ private fun QuickActions(
                         )
                     }
                 }
-                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
+    }
     }
 }
 
@@ -424,7 +447,8 @@ private fun RecentRow(
     recent: RepoSummary,
     active: Boolean,
     onOpen: () -> Unit,
-    onRemove: () -> Unit
+    onRemove: () -> Unit,
+    onTogglePin: (() -> Unit)? = null
 ) {
     val palette = GitTheme.palette
     Row(
@@ -434,12 +458,22 @@ private fun RecentRow(
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            Icons.Outlined.FolderOpen,
-            null,
-            tint = if (active) palette.primary else palette.textTertiary,
-            modifier = Modifier.size(20.dp)
-        )
+        Box(
+            Modifier
+                .size(32.dp)
+                .background(
+                    if (active) palette.primarySoft else palette.surfaceSunken,
+                    RoundedCornerShape(10.dp)
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                Icons.Outlined.FolderOpen,
+                null,
+                tint = if (active) palette.primaryDeep else palette.textSecondary,
+                modifier = Modifier.size(17.dp)
+            )
+        }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
@@ -452,6 +486,16 @@ private fun RecentRow(
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.textTertiary
             )
+        }
+        if (onTogglePin != null) {
+            IconButton(onClick = onTogglePin, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    if (recent.pinned) Icons.Outlined.Star else Icons.Outlined.StarBorder,
+                    if (recent.pinned) "取消置顶" else "置顶",
+                    tint = if (recent.pinned) palette.accent else palette.textTertiary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
         }
         IconButton(onClick = onRemove, modifier = Modifier.size(34.dp)) {
             Icon(
@@ -490,18 +534,21 @@ private fun WelcomeScreen(vm: MainViewModel, state: UiState) {
                     .border(1.dp, palette.divider.copy(alpha = 0.45f), RoundedCornerShape(24.dp))
                     .padding(20.dp)
             ) {
-            Text(
-                "GitStudio",
-                style = MaterialTheme.typography.displaySmall,
-                color = palette.text
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                "一个不刺眼的手机 Git 编辑器",
-                style = MaterialTheme.typography.bodyMedium,
-                color = palette.textSecondary
-            )
-            Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "GitStudio",
+                            style = MaterialTheme.typography.displaySmall,
+                            color = palette.text
+                        )
+                    }
+                    Icon(
+                        Icons.Outlined.AccountTree,
+                        null,
+                        tint = palette.primary.copy(alpha = 0.22f),
+                        modifier = Modifier.size(44.dp)
+                    )
+                }
             }
             Spacer(Modifier.height(18.dp))
         }
@@ -541,7 +588,7 @@ private fun WelcomeScreen(vm: MainViewModel, state: UiState) {
 
         item {
             Spacer(Modifier.height(20.dp))
-            SectionCard(title = "最近打开", subtitle = "本地仓库都会留在这一台设备上") {
+            SectionCard(title = "最近打开") {
                 if (state.recents.isEmpty()) {
                     Text(
                         "还没有记录。",
@@ -555,7 +602,8 @@ private fun WelcomeScreen(vm: MainViewModel, state: UiState) {
                                 recent = recent,
                                 active = false,
                                 onOpen = { vm.openRepo(recent.path) },
-                                onRemove = { vm.removeRecent(recent.path) }
+                                onRemove = { vm.removeRecent(recent.path) },
+                                onTogglePin = { vm.togglePin(recent.path) }
                             )
                         }
                     }
@@ -563,14 +611,6 @@ private fun WelcomeScreen(vm: MainViewModel, state: UiState) {
             }
         }
 
-        item {
-            Spacer(Modifier.height(24.dp))
-            Text(
-                "本地 Git 内核由 C 实现：对象库、索引、提交、diff、pack 与 smart-http 协议。\nKotlin 负责界面与网络传输。",
-                style = MaterialTheme.typography.bodySmall,
-                color = palette.textTertiary
-            )
-        }
     }
 
     if (showNew) {

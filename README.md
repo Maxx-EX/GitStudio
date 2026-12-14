@@ -101,7 +101,11 @@ Kotlin、Java、C、C++、Objective-C、C#、Swift、Go、Rust、Python、JavaSc
 - 网页：index.html / style.css / app.js
 - Python：main.py + requirements.txt
 
-## 五、目录结构
+## 五、横屏与平板
+
+宽度到 700dp 以上时，底部导航换成左侧竖排导航，内容居中并限制在 1120dp 内，代码行长一点也不会拉到满屏。快捷入口会从三列自动变成五列。
+
+## 六、目录结构
 
 ```
 GitStudio/

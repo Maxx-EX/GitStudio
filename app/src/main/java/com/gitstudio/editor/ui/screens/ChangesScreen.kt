@@ -20,7 +20,9 @@ import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.MergeType
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -58,6 +60,7 @@ fun ChangesScreen(vm: MainViewModel, state: UiState, fontSize: Int) {
     val message = state.commitDraft
     var amend by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<FileChange?>(null) }
+    var confirmDiscardAll by remember { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     LaunchedEffect(selected) {
@@ -169,7 +172,14 @@ fun ChangesScreen(vm: MainViewModel, state: UiState, fontSize: Int) {
             item {
                 SectionCard(
                     title = "工作区改动",
-                    subtitle = "${state.changes.count { !it.isStaged }} 个文件未暂存"
+                    subtitle = "${state.changes.count { !it.isStaged }} 个文件未暂存",
+                    trailing = {
+                        if (state.changes.any { !it.isStaged }) {
+                            TextButton(onClick = { confirmDiscardAll = true }) {
+                                Text("全部还原", fontSize = 12.sp, color = palette.danger)
+                            }
+                        }
+                    }
                 ) {
                     val unstaged = state.changes.filter { !it.isStaged }
                     if (unstaged.isEmpty()) {
@@ -219,6 +229,21 @@ fun ChangesScreen(vm: MainViewModel, state: UiState, fontSize: Int) {
                 Text("推送")
             }
         }
+    }
+
+    if (confirmDiscardAll) {
+        AlertDialog(
+            onDismissRequest = { confirmDiscardAll = false },
+            title = { Text("还原全部未暂存改动？") },
+            text = { Text("这些文件会回到上一次提交的状态，改动无法找回。已暂存的内容不受影响。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDiscardAll = false
+                    vm.discardAll()
+                }) { Text("还原") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDiscardAll = false }) { Text("取消") } }
+        )
     }
 
     if (selected != null) {

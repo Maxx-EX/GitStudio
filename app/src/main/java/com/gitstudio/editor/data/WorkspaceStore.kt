@@ -22,20 +22,24 @@ class WorkspaceStore(context: Context) {
                     name = o.optString("name"),
                     branch = o.optString("branch", "main"),
                     commitCount = o.optInt("commits"),
-                    lastOpened = o.optLong("lastOpened")
+                    lastOpened = o.optLong("lastOpened"),
+                    pinned = o.optBoolean("pinned", false)
                 )
             }
-        }.getOrDefault(emptyList()).sortedByDescending { it.lastOpened }
+        }.getOrDefault(emptyList())
+            .sortedWith(compareByDescending<RepoSummary> { it.pinned }.thenByDescending { it.lastOpened })
     }
 
     fun touch(path: String, branch: String, commitCount: Int) {
         val dir = File(path)
+        val pinned = list().firstOrNull { it.path == path }?.pinned ?: false
         val entry = RepoSummary(
             path = path,
             name = dir.name,
             branch = branch,
             commitCount = commitCount,
-            lastOpened = System.currentTimeMillis()
+            lastOpened = System.currentTimeMillis(),
+            pinned = pinned
         )
         val updated = (list().filter { it.path != path } + entry).take(maxEntries)
         save(updated)
@@ -43,6 +47,14 @@ class WorkspaceStore(context: Context) {
 
     fun remove(path: String) {
         save(list().filter { it.path != path })
+    }
+
+    fun togglePin(path: String): Boolean {
+        val items = list()
+        val target = items.firstOrNull { it.path == path } ?: return false
+        val next = !target.pinned
+        save(items.map { if (it.path == path) it.copy(pinned = next) else it })
+        return next
     }
 
     private fun save(items: List<RepoSummary>) {
@@ -54,6 +66,7 @@ class WorkspaceStore(context: Context) {
                 put("branch", item.branch)
                 put("commits", item.commitCount)
                 put("lastOpened", item.lastOpened)
+                put("pinned", item.pinned)
             })
         }
         file.writeText(arr.toString())

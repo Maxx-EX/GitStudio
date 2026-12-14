@@ -75,6 +75,21 @@ fun SnapshotsScreen(vm: MainViewModel, state: UiState, retention: Int) {
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? -> if (uri != null) vm.importSnapshot(uri) }
 
+    if (!state.hasRepo) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .background(palette.background)
+        ) {
+            EmptyHint(
+                "还没有打开仓库",
+                "先去仓库页新建或打开一个项目，备份会跟着仓库走",
+                Modifier.padding(top = 60.dp)
+            )
+        }
+        return
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(palette.background),
         contentPadding = PaddingValues(16.dp),
@@ -148,6 +163,7 @@ fun SnapshotsScreen(vm: MainViewModel, state: UiState, retention: Int) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = { showCreate = true },
+                            enabled = state.hasRepo,
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = palette.primary)
                         ) {
@@ -168,6 +184,7 @@ fun SnapshotsScreen(vm: MainViewModel, state: UiState, retention: Int) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             onClick = { exportAllLauncher.launch("gitstudio-snapshots.zip") },
+                            enabled = state.snapshots.isNotEmpty(),
                             shape = RoundedCornerShape(12.dp)
                         ) {
                             Icon(Icons.Outlined.Download, null, Modifier.size(16.dp))
@@ -176,6 +193,7 @@ fun SnapshotsScreen(vm: MainViewModel, state: UiState, retention: Int) {
                         }
                         OutlinedButton(
                             onClick = { vm.verifyAllSnapshots() },
+                            enabled = state.snapshots.isNotEmpty(),
                             shape = RoundedCornerShape(12.dp)
                         ) {
                             Icon(Icons.Outlined.CheckCircle, null, Modifier.size(16.dp))

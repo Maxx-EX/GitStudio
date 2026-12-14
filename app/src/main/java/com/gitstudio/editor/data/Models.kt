@@ -80,8 +80,18 @@ data class RepoSummary(
     val name: String,
     val branch: String,
     val commitCount: Int,
-    val lastOpened: Long
+    val lastOpened: Long,
+    val pinned: Boolean = false
 )
+
+/** 项目内搜索命中：文件名命中 line = 0，内容命中带行号与片段。 */
+data class SearchHit(
+    val path: String,
+    val line: Int,
+    val snippet: String
+) {
+    val nameOnly: Boolean get() = line == 0
+}
 
 data class FetchResult(
     val sha: String,
