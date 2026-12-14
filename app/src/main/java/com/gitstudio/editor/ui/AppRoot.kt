@@ -1,7 +1,15 @@
 package com.gitstudio.editor.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,13 +19,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -39,9 +46,9 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -92,7 +99,7 @@ fun AppRoot(vm: MainViewModel) {
     val palette = GitTheme.palette
 
     var tab by rememberSaveable { mutableStateOf("repo") }
-    var overlay by remember { mutableStateOf<String?>(null) }
+    var overlay by rememberSaveable { mutableStateOf<String?>(null) }
     val snackbar = remember { SnackbarHostState() }
 
     LaunchedEffect(state.message) {
@@ -111,38 +118,33 @@ fun AppRoot(vm: MainViewModel) {
     BackHandler(enabled = overlay != null) { overlay = null }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
-    val wide = maxWidth >= 700.dp
+        val wide = maxWidth >= 700.dp
+        val title = when (overlay) {
+            "settings" -> "设置"
+            "stats" -> "统计"
+            "branches" -> "分支"
+            "ai" -> "助手"
+            "search" -> "搜索"
+            else -> ""
+        }
 
-    Scaffold(
-        containerColor = palette.background,
-        topBar = {
+        val topBar: @Composable () -> Unit = {
             if (overlay != null) {
-                OverlayBar(
-                    title = when (overlay) {
-                        "settings" -> "设置"
-                        "stats" -> "统计"
-                        "branches" -> "分支"
-                        "ai" -> "助手"
-                        "search" -> "搜索"
-                        else -> ""
-                    },
-                    onBack = { overlay = null },
-                    trailing = {
-                        if (overlay == "settings") {
-                            TextButton(onClick = { overlay = null }) {
-                                Text("完成", color = palette.primaryDeep)
-                            }
-                        } else {
-                            BarIcon(
-                                Icons.Outlined.Settings,
-                                "设置",
-                                enabled = true,
-                                tint = palette.textSecondary,
-                                onClick = { overlay = "settings" }
-                            )
+                OverlayBar(title = title, onBack = { overlay = null }) {
+                    if (overlay == "settings") {
+                        TextButton(onClick = { overlay = null }) {
+                            Text("完成", color = palette.primaryDeep)
                         }
+                    } else {
+                        BarIcon(
+                            Icons.Outlined.Settings,
+                            "设置",
+                            enabled = true,
+                            tint = palette.textSecondary,
+                            onClick = { overlay = "settings" }
+                        )
                     }
-                )
+                }
             } else {
                 MainBar(
                     repoName = if (state.hasRepo) state.repoName else "GitStudio",
@@ -154,126 +156,147 @@ fun AppRoot(vm: MainViewModel) {
                     onSearch = { overlay = "search" }
                 )
             }
-        },
-        bottomBar = {
-            if (overlay == null && !wide) {
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = palette.surface,
-                        tonalElevation = 0.dp,
-                        shadowElevation = 8.dp
+        }
+
+        Scaffold(
+            containerColor = palette.background,
+            topBar = { if (!wide) topBar() },
+            bottomBar = {
+                if (overlay == null && !wide) {
+                    BottomNav(current = tab, onSelect = { tab = it })
+                }
+            },
+            snackbarHost = {
+                SnackbarHost(snackbar) { data ->
+                    Box(
+                        Modifier
+                            .padding(12.dp)
+                            .background(palette.surfaceRaised, RoundedCornerShape(12.dp))
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
                     ) {
-                        NavigationBar(
-                            containerColor = palette.surface,
-                            tonalElevation = 0.dp,
-                            modifier = Modifier.height(60.dp)
-                        ) {
-                    tabs.forEach { item ->
-                        NavigationBarItem(
-                            selected = tab == item.id,
-                            onClick = { tab = item.id },
-                            icon = {
-                                Icon(
-                                    item.icon,
-                                    item.label,
-                                    modifier = Modifier.size(21.dp)
-                                )
-                            },
-                            label = {
-                                Text(item.label, fontSize = 10.5.sp)
-                            },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = palette.primaryDeep,
-                                selectedTextColor = palette.primaryDeep,
-                                indicatorColor = palette.primarySoft,
-                                unselectedIconColor = palette.textTertiary,
-                                unselectedTextColor = palette.textTertiary
-                            )
+                        Text(
+                            data.visuals.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.text
                         )
-                        }
+                    }
+                }
+            }
+        ) { padding ->
+            Row(
+                Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+            ) {
+                if (wide && overlay == null) {
+                    SideRail(current = tab) { tab = it }
+                }
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                ) {
+                    if (wide) topBar()
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.TopCenter
+                    ) {
+                        Box(
+                            Modifier
+                                .widthIn(max = 1120.dp)
+                                .fillMaxWidth()
+                                .fillMaxHeight()
+                        ) {
+                            val key = overlay ?: tab
+                            AnimatedContent(
+                                targetState = key,
+                                transitionSpec = {
+                                    (fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 40 })
+                                        .togetherWith(fadeOut(tween(120)))
+                                },
+                                label = "screen"
+                            ) { target ->
+                                when {
+                                    target == "settings" -> SettingsScreen(vm, settings)
+                                    target == "stats" -> StatsScreen(state)
+                                    target == "branches" -> BranchesScreen(vm, state)
+                                    target == "ai" -> AiScreen(vm, state, settings) { overlay = "settings" }
+                                    target == "search" -> SearchScreen(vm, state) { path ->
+                                        vm.openFile(path)
+                                        tab = "editor"
+                                        overlay = null
+                                    }
+                                    target == "repo" -> RepoScreen(
+                                        vm = vm,
+                                        state = state,
+                                        onOpenSettings = { overlay = "settings" },
+                                        onOpenStats = { overlay = "stats" },
+                                        onOpenBranches = { overlay = "branches" },
+                                        onOpenSnapshots = { tab = "snapshots" },
+                                        onGoChanges = { tab = "changes" },
+                                        onOpenAi = { overlay = "ai" },
+                                        onSearch = { overlay = "search" }
+                                    )
+                                    target == "changes" -> ChangesScreen(vm, state, settings.fontSize)
+                                    target == "editor" -> EditorScreen(vm, state, settings)
+                                    target == "history" -> HistoryScreen(vm, state)
+                                    target == "snapshots" -> SnapshotsScreen(vm, state, settings.backupRetention)
+                                }
+                            }
                         }
                     }
                 }
             }
-        },
-        snackbarHost = {
-            SnackbarHost(snackbar) { data ->
-                Box(
-                    Modifier
-                        .padding(12.dp)
-                        .background(palette.surfaceRaised, androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
-                ) {
-                    Text(
-                        data.visuals.message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.text
-                    )
-                }
-            }
-        }
-    ) { padding ->
-        Row(
-            Modifier
-                .fillMaxSize()
-                .padding(padding)
-        ) {
-            if (wide && overlay == null) {
-                SideRail(current = tab) { tab = it }
-            }
-            Box(
-                Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
-                contentAlignment = Alignment.TopCenter
-            ) {
-            Box(
-                Modifier
-                    .widthIn(max = 1120.dp)
-                    .fillMaxWidth()
-                    .fillMaxHeight()
-            ) {
-            when {
-                overlay == "settings" -> SettingsScreen(vm, settings)
-                overlay == "stats" -> StatsScreen(state)
-                overlay == "branches" -> BranchesScreen(vm, state)
-                overlay == "ai" -> AiScreen(vm, state, settings) { overlay = "settings" }
-                overlay == "search" -> SearchScreen(vm, state) { path ->
-                    vm.openFile(path)
-                    tab = "editor"
-                    overlay = null
-                }
-                else -> when (tab) {
-                    "repo" -> RepoScreen(
-                        vm = vm,
-                        state = state,
-                        onOpenSettings = { overlay = "settings" },
-                        onOpenStats = { overlay = "stats" },
-                        onOpenBranches = { overlay = "branches" },
-                        onOpenSnapshots = { tab = "snapshots" },
-                        onGoChanges = { tab = "changes" },
-                        onOpenAi = { overlay = "ai" },
-                        onSearch = { overlay = "search" }
-                    )
-                    "changes" -> ChangesScreen(vm, state, settings.fontSize)
-                    "editor" -> EditorScreen(vm, state, settings)
-                    "history" -> HistoryScreen(vm, state)
-                    "snapshots" -> SnapshotsScreen(vm, state, settings.backupRetention)
-                }
-            }
 
-            if (state.loading) {
+            AnimatedVisibility(
+                visible = state.loading,
+                enter = fadeIn(tween(140)),
+                exit = fadeOut(tween(140))
+            ) {
                 BusyOverlay(state.busyLabel ?: "处理中…")
-            }
-            }
             }
         }
     }
+}
+
+@Composable
+private fun BottomNav(current: String, onSelect: (String) -> Unit) {
+    val palette = GitTheme.palette
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = palette.surface,
+            tonalElevation = 0.dp,
+            shadowElevation = 8.dp
+        ) {
+            NavigationBar(
+                containerColor = palette.surface,
+                tonalElevation = 0.dp,
+                modifier = Modifier.height(60.dp)
+            ) {
+                tabs.forEach { item ->
+                    NavigationBarItem(
+                        selected = current == item.id,
+                        onClick = { onSelect(item.id) },
+                        icon = { Icon(item.icon, item.label, modifier = Modifier.size(21.dp)) },
+                        label = { Text(item.label, fontSize = 10.5.sp) },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = palette.primaryDeep,
+                            selectedTextColor = palette.primaryDeep,
+                            indicatorColor = palette.primarySoft,
+                            unselectedIconColor = palette.textTertiary,
+                            unselectedTextColor = palette.textTertiary
+                        )
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -344,48 +367,48 @@ private fun MainBar(
             .background(palette.background),
         contentAlignment = Alignment.Center
     ) {
-    Row(
-        modifier = Modifier
-            .widthIn(max = 1120.dp)
-            .fillMaxWidth()
-            .padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            Modifier
-                .size(26.dp)
-                .background(palette.primary, CircleShape),
-            contentAlignment = Alignment.Center
+        Row(
+            modifier = Modifier
+                .widthIn(max = 1120.dp)
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
+            Box(
+                Modifier
+                    .size(26.dp)
+                    .background(palette.primary, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "G",
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+            Spacer(Modifier.width(10.dp))
             Text(
-                "G",
-                color = Color.White,
-                fontSize = 13.sp,
-                fontFamily = FontFamily.Monospace
+                repoName,
+                style = MaterialTheme.typography.titleSmall,
+                color = palette.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
             )
+            if (hasRepo) {
+                Spacer(Modifier.width(8.dp))
+                Pill(branch, palette.primaryDeep, palette.primarySoft)
+            }
+            Spacer(Modifier.weight(1f))
+            BarIcon(Icons.Outlined.Search, "搜索", enabled = hasRepo, tint = palette.textSecondary, onClick = onSearch)
+            Spacer(Modifier.width(6.dp))
+            BarIcon(Icons.Outlined.AutoAwesome, "助手", enabled = true, tint = palette.primaryDeep, onClick = onAi)
+            Spacer(Modifier.width(6.dp))
+            BarIcon(Icons.Outlined.Insights, "统计", enabled = hasRepo, tint = palette.textSecondary, onClick = onStats)
+            Spacer(Modifier.width(6.dp))
+            BarIcon(Icons.Outlined.Settings, "设置", enabled = true, tint = palette.textSecondary, onClick = onSettings)
         }
-        Spacer(Modifier.width(10.dp))
-        Text(
-            repoName,
-            style = MaterialTheme.typography.titleSmall,
-            color = palette.text,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false)
-        )
-        if (hasRepo) {
-            Spacer(Modifier.width(8.dp))
-            Pill(branch, palette.primaryDeep, palette.primarySoft)
-        }
-        Spacer(Modifier.weight(1f))
-        BarIcon(Icons.Outlined.Search, "搜索", enabled = hasRepo, tint = palette.textSecondary, onClick = onSearch)
-        Spacer(Modifier.width(6.dp))
-        BarIcon(Icons.Outlined.AutoAwesome, "助手", enabled = true, tint = palette.primaryDeep, onClick = onAi)
-        Spacer(Modifier.width(6.dp))
-        BarIcon(Icons.Outlined.Insights, "统计", enabled = hasRepo, tint = palette.textSecondary, onClick = onStats)
-        Spacer(Modifier.width(6.dp))
-        BarIcon(Icons.Outlined.Settings, "设置", enabled = true, tint = palette.textSecondary, onClick = onSettings)
-    }
     }
 }
 
@@ -455,14 +478,23 @@ private fun BusyOverlay(label: String) {
             .clickable(enabled = false) {},
         contentAlignment = Alignment.Center
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            CircularProgressIndicator(
-                color = palette.primary,
-                strokeWidth = 2.5.dp,
-                modifier = Modifier.size(34.dp)
-            )
-            Spacer(Modifier.height(12.dp))
-            Text(label, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = palette.surfaceRaised,
+            shadowElevation = 6.dp
+        ) {
+            Row(
+                Modifier.padding(horizontal = 22.dp, vertical = 18.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CircularProgressIndicator(
+                    color = palette.primary,
+                    strokeWidth = 2.5.dp,
+                    modifier = Modifier.size(30.dp)
+                )
+                Spacer(Modifier.width(14.dp))
+                Text(label, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+            }
         }
     }
 }
