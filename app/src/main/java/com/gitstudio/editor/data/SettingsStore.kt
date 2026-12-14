@@ -20,6 +20,8 @@ data class AppSettings(
     val autoBackup: Boolean = true,
     val autoBackupMinutes: Int = 15,
     val backupKeepDays: Int = 7,
+    val tabletLandscape: Boolean = true,
+    val lockPortraitPhone: Boolean = false,
     val author: String = "",
     val email: String = "",
     val remote: RemoteConfig = RemoteConfig(),
@@ -90,6 +92,8 @@ class SettingsStore(context: Context) {
             autoBackup = prefs.getBoolean("autoBackup", true),
             autoBackupMinutes = prefs.getInt("autoBackupMinutes", 15),
             backupKeepDays = prefs.getInt("backupKeepDays", 7),
+            tabletLandscape = prefs.getBoolean("tabletLandscape", true),
+            lockPortraitPhone = prefs.getBoolean("lockPortraitPhone", false),
             author = prefs.getString("author", "") ?: "",
             email = prefs.getString("email", "") ?: "",
             remote = remote,
@@ -111,6 +115,8 @@ class SettingsStore(context: Context) {
             .putBoolean("autoBackup", next.autoBackup)
             .putInt("autoBackupMinutes", next.autoBackupMinutes)
             .putInt("backupKeepDays", next.backupKeepDays)
+            .putBoolean("tabletLandscape", next.tabletLandscape)
+            .putBoolean("lockPortraitPhone", next.lockPortraitPhone)
             .putString("author", next.author)
             .putString("email", next.email)
             .apply()

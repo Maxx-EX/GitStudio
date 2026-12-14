@@ -73,7 +73,7 @@ import com.gitstudio.editor.ui.theme.Ink
 import com.gitstudio.editor.ui.theme.InkDark
 import com.gitstudio.editor.ui.theme.InkEye
 
-private const val VERSION_NAME = "0.12.0"
+private const val VERSION_NAME = "0.13.0"
 
 @Composable
 fun SettingsScreen(vm: MainViewModel, settings: AppSettings, onOpenRules: () -> Unit = {}) {
@@ -158,6 +158,27 @@ fun SettingsScreen(vm: MainViewModel, settings: AppSettings, onOpenRules: () -> 
                     ToggleRow("自动换行", settings.wordWrap) { checked ->
                         vm.updateSettings { it.copy(wordWrap = checked) }
                     }
+                }
+            }
+        }
+
+        item { GroupLabel("屏幕") }
+        item {
+            SectionCard(title = "旋转策略", subtitle = "平板建议锁横屏，键盘和代码列更宽") {
+                Column {
+                    ToggleRow("平板强制横屏", settings.tabletLandscape) { checked ->
+                        vm.updateSettings { it.copy(tabletLandscape = checked) }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    ToggleRow("手机锁竖屏", settings.lockPortraitPhone) { checked ->
+                        vm.updateSettings { it.copy(lockPortraitPhone = checked) }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "判定标准：最短边 ≥ 600dp 视为平板。关闭后跟随系统旋转。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textTertiary
+                    )
                 }
             }
         }
