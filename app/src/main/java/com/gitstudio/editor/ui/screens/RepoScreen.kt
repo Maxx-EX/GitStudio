@@ -903,14 +903,17 @@ fun CloneDialog(
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Token 只保存在本机加密存储中，权限建议只勾选 repo。",
+                    "公开仓库可以不填 Token；私有仓库才需要，权限建议只勾 repo。Token 只存本机加密存储。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(url, token, branch, name) }) { Text("克隆") }
+            TextButton(
+                onClick = { onConfirm(url, token, branch, name) },
+                enabled = url.isNotBlank()
+            ) { Text("克隆") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
     )

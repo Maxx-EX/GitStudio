@@ -1,0 +1,129 @@
+package com.gitstudio.editor.core
+
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import com.gitstudio.editor.data.GitException
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+
+/**
+ * 和 GitHub 打交道的几个动作：查最新发行版、建远程仓库、Fork 别人的仓库。
+ * 只走公开 API，Token 由调用方传入，不落盘。
+ */
+class GitHubApi(private val defaultRepo: String = "Maxx-EX/GitStudio") {
+
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .build()
+
+    private val json = "application/json".toMediaType()
+
+    data class Release(
+        val tag: String,
+        val name: String,
+        val notes: String,
+        val apkUrl: String,
+        val pageUrl: String
+    )
+
+    /** 最新发行版；没有发行版或网络失败返回 null */
+    fun latestRelease(repo: String = defaultRepo): Release? {
+        val request = Request.Builder()
+            .url("https://api.github.com/repos/$repo/releases/latest")
+            .addHeader("Accept", "application/vnd.github+json")
+            .addHeader("User-Agent", "GitStudio/Android")
+            .get()
+            .build()
+        return runCatching {
+            http.newCall(request).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val body = JSONObject(resp.body?.string().orEmpty())
+                val assets = body.optJSONArray("assets")
+                var apk = ""
+                if (assets != null) {
+                    for (i in 0 until assets.length()) {
+                        val a = assets.optJSONObject(i) ?: continue
+                        val name = a.optString("name")
+                        if (name.endsWith(".apk", true)) {
+                            apk = a.optString("browser_download_url")
+                            break
+                        }
+                    }
+                }
+                Release(
+                    tag = body.optString("tag_name").removePrefix("v"),
+                    name = body.optString("name").ifBlank { body.optString("tag_name") },
+                    notes = body.optString("body").take(600),
+                    apkUrl = apk,
+                    pageUrl = body.optString("html_url")
+                )
+            }
+        }.getOrNull()
+    }
+
+    /** 在我的账号下建一个空仓库，返回 clone 地址（https） */
+    fun createRepo(token: String, name: String, isPrivate: Boolean = true): String {
+        val payload = JSONObject()
+            .put("name", name)
+            .put("private", isPrivate)
+            .put("auto_init", false)
+            .put("description", "由 GitStudio 创建")
+            .toString()
+        val request = Request.Builder()
+            .url("https://api.github.com/user/repos")
+            .addHeader("Authorization", "Bearer $token")
+            .addHeader("Accept", "application/vnd.github+json")
+            .addHeader("User-Agent", "GitStudio/Android")
+            .post(payload.toRequestBody(json))
+            .build()
+        http.newCall(request).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (resp.code == 401) throw GitException("Token 无效，去设置里重新填一下")
+            if (resp.code == 422) throw GitException("仓库名已被占用，换一个名字")
+            if (!resp.isSuccessful) throw GitException("创建仓库失败（HTTP ${resp.code}）")
+            val obj = JSONObject(body)
+            return obj.optString("clone_url").ifBlank {
+                "https://github.com/${obj.optJSONObject("owner")?.optString("login")}/$name.git"
+            }
+        }
+    }
+
+    /** Fork 一个仓库到我的账号，返回 fork 后的 https 地址 */
+    fun fork(token: String, owner: String, repo: String): String {
+        val ownerRepo = "$owner/$repo"
+        val request = Request.Builder()
+            .url("https://api.github.com/repos/$ownerRepo/forks")
+            .addHeader("Authorization", "Bearer $token")
+            .addHeader("Accept", "application/vnd.github+json")
+            .addHeader("User-Agent", "GitStudio/Android")
+            .post("{}".toRequestBody(json))
+            .build()
+        http.newCall(request).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (resp.code == 401) throw GitException("Token 无效，无法 Fork")
+            if (resp.code == 403) throw GitException("Token 权限不足，需要 repo 权限")
+            if (resp.code == 404) throw GitException("仓库不存在，或者你没有访问权限")
+            if (!resp.isSuccessful) throw GitException("Fork 失败（HTTP ${resp.code}）")
+            val obj = JSONObject(body)
+            return obj.optString("clone_url").ifBlank {
+                "https://github.com/${obj.optJSONObject("owner")?.optString("login")}/${obj.optString("name")}.git"
+            }
+        }
+    }
+}
+/**
+ * 从 https://github.com/owner/repo(.git) 里取出 owner 与 repo。
+ * 解析不出来（比如自建 Git 服务）返回 null。
+ */
+fun parseGitHubSlug(url: String): Pair<String, String>? {
+    val cleaned = url.trim().trimEnd('/').removeSuffix(".git")
+    val marker = "github.com/"
+    val idx = cleaned.indexOf(marker)
+    if (idx < 0) return null
+    val parts = cleaned.substring(idx + marker.length).split("/").filter { it.isNotBlank() }
+    if (parts.size < 2) return null
+    return parts[0] to parts[1]
+}

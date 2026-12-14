@@ -72,6 +72,7 @@ import com.gitstudio.editor.MainViewModel
 import com.gitstudio.editor.ui.components.GlassPanel
 import com.gitstudio.editor.ui.components.Pill
 import com.gitstudio.editor.ui.screens.AiScreen
+import com.gitstudio.editor.ui.screens.AiSessionsScreen
 import com.gitstudio.editor.ui.screens.BranchesScreen
 import com.gitstudio.editor.ui.screens.ChangesScreen
 import com.gitstudio.editor.ui.screens.EditorScreen
@@ -120,6 +121,50 @@ fun AppRoot(vm: MainViewModel) {
 
     BackHandler(enabled = overlay != null) { overlay = null }
 
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val upd = state.appUpdate
+
+    if (upd != null) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { vm.dismissAppUpdate() },
+            title = { Text("发现新版本 ${upd.version}") },
+            text = {
+                Column {
+                    Text(
+                        "当前是 0.9.x，新版本已发布在 GitHub Releases。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary
+                    )
+                    if (upd.notes.isNotBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            upd.notes.take(400),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.text
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val url = upd.apkUrl ?: upd.pageUrl
+                    runCatching {
+                        context.startActivity(
+                            android.content.Intent(
+                                android.content.Intent.ACTION_VIEW,
+                                android.net.Uri.parse(url)
+                            )
+                        )
+                    }
+                    vm.dismissAppUpdate()
+                }) { Text("去下载") }
+            },
+            dismissButton = {
+                TextButton(onClick = { vm.dismissAppUpdate() }) { Text("稍后") }
+            }
+        )
+    }
+
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 700.dp
         val title = when (overlay) {
@@ -129,6 +174,7 @@ fun AppRoot(vm: MainViewModel) {
             "ai" -> "助手"
             "search" -> "搜索"
             "rules" -> "拦截规则"
+            "aiSessions" -> "对话"
             else -> ""
         }
 
@@ -227,7 +273,19 @@ fun AppRoot(vm: MainViewModel) {
                                     target == "stats" -> StatsScreen(state)
                                     target == "rules" -> RulesScreen(vm, state)
                                     target == "branches" -> BranchesScreen(vm, state)
-                                    target == "ai" -> AiScreen(vm, state, settings) { overlay = "settings" }
+                                    target == "ai" -> AiScreen(
+                                        vm = vm,
+                                        state = state,
+                                        settings = settings,
+                                        onOpenSettings = { overlay = "settings" },
+                                        onOpenSessions = { overlay = "aiSessions" }
+                                    )
+                                    target == "aiSessions" -> AiSessionsScreen(
+                                        vm = vm,
+                                        state = state,
+                                        onOpenSession = { overlay = "ai" },
+                                        onBack = { overlay = "ai" }
+                                    )
                                     target == "search" -> SearchScreen(vm, state) { path ->
                                         vm.openFile(path)
                                         tab = "editor"
@@ -367,7 +425,6 @@ private fun MainBar(
     ) {
         Row(
             modifier = Modifier
-                .widthIn(max = 1120.dp)
                 .fillMaxWidth()
                 .padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -453,14 +510,12 @@ private fun OverlayBar(
     Box(
         Modifier
             .fillMaxWidth()
-            .background(palette.background),
-        contentAlignment = Alignment.Center
+            .background(palette.background)
     ) {
         Row(
             modifier = Modifier
-                .widthIn(max = 1120.dp)
                 .fillMaxWidth()
-                .padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                .padding(start = 6.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack) {

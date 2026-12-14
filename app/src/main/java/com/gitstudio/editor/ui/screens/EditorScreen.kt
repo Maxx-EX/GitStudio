@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Save
+import androidx.compose.material.icons.outlined.Rule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Undo
 import androidx.compose.material3.AlertDialog
@@ -238,12 +240,24 @@ private fun EditorPane(
     val palette = GitTheme.palette
     val scroll = rememberScrollState()
     var showFind by remember(path) { mutableStateOf(false) }
+    var syntaxIssues by remember(path) { mutableStateOf<List<com.gitstudio.editor.editor.SyntaxChecker.Issue>?>(null) }
+    var liveIssues by remember(path) { mutableStateOf<List<com.gitstudio.editor.editor.SyntaxChecker.Issue>>(emptyList()) }
     var findText by remember(path) { mutableStateOf("") }
     var replaceText by remember(path) { mutableStateOf("") }
 
     val matchCount = remember(text, findText) {
         if (findText.isEmpty()) 0
         else text.split(findText).size - 1
+    }
+
+    // 输入停下来 500ms 后自动做一遍轻量语法检查，只在大文件外跑，避免拖慢输入
+    LaunchedEffect(path, text) {
+        if (text.isNotEmpty() && text.length < 120_000) {
+            delay(500)
+            liveIssues = com.gitstudio.editor.editor.SyntaxChecker.check(text, path)
+        } else {
+            liveIssues = emptyList()
+        }
     }
 
     LaunchedEffect(path, text) {
@@ -328,6 +342,24 @@ private fun EditorPane(
                 fontSize = 11.sp,
                 color = if (dirty) palette.warning else palette.textTertiary
             )
+            if (liveIssues.isNotEmpty()) {
+                Text(
+                    "${liveIssues.size} 处",
+                    fontSize = 10.5.sp,
+                    color = palette.warning
+                )
+            }
+            IconButton(
+                onClick = { syntaxIssues = liveIssues },
+                modifier = Modifier.size(34.dp)
+            ) {
+                Icon(
+                    Icons.Outlined.Rule,
+                    "语法检查",
+                    tint = if (liveIssues.isEmpty()) palette.textSecondary else palette.warning,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
             IconButton(onClick = { showFind = !showFind }, modifier = Modifier.size(34.dp)) {
                 Icon(
                     Icons.Outlined.Search,
@@ -431,6 +463,52 @@ private fun EditorPane(
                     .padding(end = 12.dp)
             )
         }
+    }
+
+    // 语法体检结果
+    syntaxIssues?.let { issues ->
+        AlertDialog(
+            onDismissRequest = { syntaxIssues = null },
+            title = {
+                Text(if (issues.isEmpty()) "没发现问题" else "发现 ${issues.size} 处问题")
+            },
+            text = {
+                if (issues.isEmpty()) {
+                    Text(
+                        "括号、引号、注释都能对上。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.textSecondary
+                    )
+                } else {
+                    LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                        items(issues) { issue ->
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Text(
+                                    "第 ${issue.line} 行",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                    color = palette.primaryDeep,
+                                    modifier = Modifier.width(64.dp)
+                                )
+                                Text(
+                                    issue.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.text
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { syntaxIssues = null }) { Text("知道了") }
+            }
+        )
     }
 }
 

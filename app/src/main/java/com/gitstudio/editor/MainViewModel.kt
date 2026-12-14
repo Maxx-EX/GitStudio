@@ -7,6 +7,8 @@ import androidx.lifecycle.viewModelScope
 import com.gitstudio.editor.core.AiAssistant
 import com.gitstudio.editor.core.GitEngine
 import com.gitstudio.editor.data.AiAction
+import com.gitstudio.editor.data.AiSession
+import com.gitstudio.editor.data.AiSessionStore
 import com.gitstudio.editor.data.AiBubble
 import com.gitstudio.editor.data.AppSettings
 import com.gitstudio.editor.data.BranchInfo
@@ -26,6 +28,8 @@ import com.gitstudio.editor.data.SnapshotMeta
 import com.gitstudio.editor.data.SnapshotStore
 import com.gitstudio.editor.data.WorkspaceStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -61,6 +65,10 @@ data class UiState(
     val aiLastPrompt: String? = null,
     val aiPatchPath: String = "",
     val aiPatch: String = "",
+    val appUpdate: com.gitstudio.editor.core.AppUpdate? = null,
+    val aiSessions: List<AiSession> = emptyList(),
+    val aiActiveSession: String = "",
+    val updateChecking: Boolean = false,
     val commitDraft: String = "",
     val snapshotBytes: Long = 0,
     val snapshotLatest: Long = 0,
@@ -85,7 +93,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val engine = GitEngine(app)
     private val settingsStore = SettingsStore(app)
     private val snapshotStore = SnapshotStore(app)
+    private val updateChecker = com.gitstudio.editor.core.UpdateChecker()
     private val workspaceStore = WorkspaceStore(app)
+    private val aiSessionStore = AiSessionStore(app)
     private val ai = AiAssistant()
     private var lastAutoBackupAt = 0L
     private var lastAutoCommitCount = -1
@@ -100,15 +110,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             _state.update {
                 val stats = snapshotStore.stats()
+                val sessions = aiSessionStore.load()
                 it.copy(
+                    aiSessions = sessions,
+                    aiActiveSession = sessions.firstOrNull()?.id.orEmpty(),
+                    aiMessages = sessions.firstOrNull()?.messages ?: emptyList(),
                     recents = workspaceStore.list(),
                     snapshots = snapshotStore.list(),
                     snapshotBytes = stats.totalBytes,
                     snapshotLatest = stats.latestAt
                 )
             }
+            if (_state.value.aiSessions.isEmpty()) newAiSession()
             startAutoBackupLoop()
             workspaceStore.list().firstOrNull()?.let { openRepo(it.path, silent = true) }
+            checkAppUpdate(silent = true)
         }
     }
 
@@ -146,22 +162,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(loading = true, busyLabel = "读取仓库…", error = null) }
             val result = withContext(Dispatchers.IO) {
                 runCatching {
+                  coroutineScope {
                     val dir = File(path)
                     if (!dir.exists()) dir.mkdirs()
                     if (!engine.isRepository(path)) {
                         if (!engine.init(path)) throw GitException("初始化仓库失败：${engine.lastError()}")
                     }
-                    val changes = engine.status(path)
-                    val commits = engine.log(path, "HEAD", 200)
-                    val branches = engine.branches(path)
+                    // 并行读取，平板 / 大仓库打开速度不受串行拖累
+                    val changesJob = async { engine.status(path) }
+                    val commitsJob = async { engine.log(path, "HEAD", 80) }
+                    val branchesJob = async { engine.branches(path) }
+                    val filesJob = async { engine.files(path) }
+                    val countJob = async { engine.commitCount(path) }
+                    val headJob = async { engine.headSha(path) }
+                    val branches = branchesJob.await()
                     val branch = branches.firstOrNull { it.isHead }?.name ?: "main"
-                    val files = engine.files(path)
-                    val count = engine.commitCount(path)
-                    Loaded(path, changes, commits, branches, branch, files, count, engine.headSha(path))
+                    Loaded(
+                        path, changesJob.await(), commitsJob.await(), branches, branch,
+                        filesJob.await(), countJob.await(), headJob.await()
+                    )
+                  }
                 }
             }
 
             result.onSuccess { loaded ->
+                workspaceStore.touch(loaded.path, loaded.branch, loaded.count)
+                val recentList = workspaceStore.list()
                 _state.update {
                     it.copy(
                         loading = false,
@@ -174,13 +200,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         branches = loaded.branches,
                         files = loaded.files,
                         commitCount = loaded.count,
-                        recents = workspaceStore.list(),
+                        recents = recentList,
                         tabs = emptyList(),
                         activePath = null,
                         diffs = emptyMap()
                     )
                 }
-                workspaceStore.touch(loaded.path, loaded.branch, loaded.count)
                 maybeAutoSnapshot(loaded.path, loaded.branch, loaded.count)
                 if (!silent) showMessage("已打开 ${File(loaded.path).name}")
                 // 打开仓库时静默对一次远端，状态条直接显示「有更新」而不是等用户去点
@@ -239,10 +264,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(error = "请先填写仓库地址") }
             return
         }
-        if (token.isBlank()) {
-            _state.update { it.copy(error = "公开仓库也建议填 Token，私有仓库必须填") }
-            return
-        }
         viewModelScope.launch {
             _state.update { it.copy(loading = true, busyLabel = "正在克隆…", error = null) }
             val result = withContext(Dispatchers.IO) {
@@ -251,7 +272,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         url.trimEnd('/').substringAfterLast('/').removeSuffix(".git").ifBlank { "repo" }
                     }
                     val dir = File(engine.defaultWorkspace(), safeName)
-                    val remote = settingsStore.current.remote.copy(url = url, token = token, branch = branch)
+                    val savedToken = settingsStore.current.remote.token
+                    val remote = settingsStore.current.remote.copy(
+                        url = url,
+                        token = token.ifBlank { savedToken },
+                        branch = branch
+                    )
                     val fetched = engine.clone(dir.absolutePath, remote, branch)
                     dir.absolutePath to fetched
                 }
@@ -293,6 +319,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             result.onSuccess { loaded ->
+                // 先落盘工作区记录，再回填 state，避免「刚克隆回来的仓库不在最近列表」
+                workspaceStore.touch(loaded.path, loaded.branch, loaded.count)
                 _state.update {
                     it.copy(
                         changes = loaded.changes,
@@ -517,6 +545,84 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update {
                     it.copy(remoteChecking = false, error = if (silent) null else (e.message ?: "检查更新失败"))
                 }
+            }
+        }
+    }
+
+    /** 读 GitHub Releases 最新发行版；silent 时不打扰（无更新/网络异常都不提示） */
+    fun checkAppUpdate(silent: Boolean = false) {
+        if (_state.value.updateChecking) return
+        viewModelScope.launch {
+            _state.update { it.copy(updateChecking = true) }
+            val current = runCatching {
+                getApplication<Application>().packageManager
+                    .getPackageInfo(getApplication<Application>().packageName, 0)
+                    .versionName.orEmpty()
+            }.getOrDefault("")
+            val result = withContext(Dispatchers.IO) {
+                runCatching { updateChecker.latest(current) }
+            }
+            result.onSuccess { update ->
+                _state.update { it.copy(updateChecking = false, appUpdate = update) }
+                if (!silent) {
+                    if (update == null) showMessage("已经是最新版本 $current")
+                }
+            }.onFailure { e ->
+                _state.update { it.copy(updateChecking = false) }
+                if (!silent) _state.update { it.copy(error = e.message ?: "检查更新失败") }
+            }
+        }
+    }
+
+    fun dismissAppUpdate() {
+        _state.update { it.copy(appUpdate = null) }
+    }
+
+    private val githubApi = com.gitstudio.editor.core.GitHubApi()
+
+    /** 在 GitHub 上建一个空仓库，并把当前仓库的 remote 指过去 */
+    fun createRemoteRepo(name: String, private: Boolean) {
+        val token = settingsStore.current.remote.token
+        if (token.isBlank()) {
+            _state.update { it.copy(error = "先在设置里填 GitHub Token，勾选 repo 权限") }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(loading = true, busyLabel = "正在创建远程仓库…", error = null) }
+            val result = withContext(Dispatchers.IO) { runCatching { githubApi.createRepo(token, name, private) } }
+            result.onSuccess { cloneUrl ->
+                settingsStore.update { it.copy(remote = it.remote.copy(url = cloneUrl)) }
+                _state.update { it.copy(loading = false, busyLabel = null) }
+                showMessage("远程仓库已创建：$cloneUrl")
+            }.onFailure { e ->
+                _state.update { it.copy(loading = false, busyLabel = null, error = e.message ?: "创建失败") }
+            }
+        }
+    }
+
+    /** Fork 当前仓库到自己的账号，随后推送就会落到 fork 上 */
+    fun forkCurrentRepo() {
+        val remote = settingsStore.current.remote
+        val slug = com.gitstudio.editor.core.parseGitHubSlug(remote.url)
+        if (slug == null) {
+            _state.update { it.copy(error = "当前 remote 不是 GitHub 地址，先在设置里配置") }
+            return
+        }
+        if (remote.token.isBlank()) {
+            _state.update { it.copy(error = "Fork 需要 Token，先去设置填一个") }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(loading = true, busyLabel = "正在 Fork…", error = null) }
+            val result = withContext(Dispatchers.IO) {
+                runCatching { githubApi.fork(remote.token, slug.first, slug.second) }
+            }
+            result.onSuccess { cloneUrl ->
+                settingsStore.update { it.copy(remote = it.remote.copy(url = cloneUrl)) }
+                _state.update { it.copy(loading = false, busyLabel = null) }
+                showMessage("已 Fork 到你的账号，remote 已切到 $cloneUrl")
+            }.onFailure { e ->
+                _state.update { it.copy(loading = false, busyLabel = null, error = e.message ?: "Fork 失败") }
             }
         }
     }
@@ -988,6 +1094,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         aiPatch = block ?: it.aiPatch
                     )
                 }
+                persistSessions()
             }.onFailure { e ->
                 _state.update {
                     it.copy(
@@ -996,6 +1103,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             AiBubble("assistant", "这次没接通：${e.message ?: "未知错误"}", action.title)
                     )
                 }
+                persistSessions()
             }
         }
     }
@@ -1020,6 +1128,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update {
                     it.copy(aiBusy = false, aiMessages = it.aiMessages + AiBubble("assistant", reply))
                 }
+                persistSessions()
             }.onFailure { e ->
                 _state.update {
                     it.copy(
@@ -1028,6 +1137,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             AiBubble("assistant", "这次没接通：${e.message ?: "未知错误"}")
                     )
                 }
+                persistSessions()
             }
         }
     }
@@ -1065,6 +1175,74 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(aiPatch = "", aiPatchPath = "") }
     }
 
+    /** 新建一段对话并切过去 */
+    fun newAiSession() {
+        val id = java.util.UUID.randomUUID().toString()
+        _state.update {
+            it.copy(
+                aiActiveSession = id,
+                aiMessages = emptyList(),
+                aiLastPrompt = null,
+                aiSessions = listOf(AiSession(id, "新对话", System.currentTimeMillis(), emptyList())) + it.aiSessions
+            )
+        }
+        persistSessions()
+    }
+
+    /** 切到已有对话 */
+    fun openAiSession(id: String) {
+        val session = _state.value.aiSessions.firstOrNull { it.id == id } ?: return
+        aiJob?.cancel()
+        _state.update {
+            it.copy(
+                aiActiveSession = id,
+                aiMessages = session.messages,
+                aiBusy = false,
+                aiLastPrompt = null,
+                aiPatch = "",
+                aiPatchPath = ""
+            )
+        }
+    }
+
+    fun deleteAiSession(id: String) {
+        _state.update { state ->
+            val rest = state.aiSessions.filter { it.id != id }
+            val nextActive = if (state.aiActiveSession == id) rest.firstOrNull()?.id.orEmpty() else state.aiActiveSession
+            state.copy(
+                aiSessions = rest,
+                aiActiveSession = nextActive,
+                aiMessages = rest.firstOrNull { it.id == nextActive }?.messages ?: emptyList()
+            )
+        }
+        persistSessions()
+    }
+
+    fun renameAiSession(id: String, title: String) {
+        val clean = title.trim().take(24)
+        if (clean.isEmpty()) return
+        _state.update { state ->
+            state.copy(aiSessions = state.aiSessions.map { if (it.id == id) it.copy(title = clean) else it })
+        }
+        persistSessions()
+    }
+
+    /** 把当前消息写回会话列表并落盘，任何改动后调用 */
+    private fun persistSessions() {
+        val s = _state.value
+        val id = s.aiActiveSession.ifBlank { return }
+        val title = s.aiMessages.firstOrNull { it.role == "user" }?.text
+            ?.replace("\n", " ")?.take(20)?.ifBlank { null }
+            ?: "新对话"
+        val sessions = s.aiSessions.map { session ->
+            if (session.id == id) session.copy(title = if (session.messages.isEmpty()) title else session.title,
+                messages = s.aiMessages, updatedAt = System.currentTimeMillis())
+            else session
+        }
+        _state.update { it.copy(aiSessions = sessions) }
+        aiSessionStore.save(sessions)
+    }
+
     fun aiClear() {
         _state.update { it.copy(aiMessages = emptyList(), aiLastPrompt = null) }
     }
@@ -1092,6 +1270,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update {
                     it.copy(aiBusy = false, aiMessages = it.aiMessages + AiBubble("assistant", reply))
                 }
+                persistSessions()
             }.onFailure { e ->
                 _state.update {
                     it.copy(
@@ -1100,6 +1279,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             AiBubble("assistant", "这次没接通：${e.message ?: "未知错误"}")
                     )
                 }
+                persistSessions()
             }
         }
     }

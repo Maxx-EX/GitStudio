@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -66,7 +67,8 @@ fun AiScreen(
     vm: MainViewModel,
     state: UiState,
     settings: AppSettings,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenSessions: () -> Unit = {}
 ) {
     val palette = GitTheme.palette
     val listState = rememberLazyListState()
@@ -116,6 +118,14 @@ fun AiScreen(
                     if (settings.ai.ready) settings.ai.host else "配置后可对话",
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.textTertiary
+                )
+            }
+            IconButton(onClick = onOpenSessions) {
+                Icon(
+                    Icons.Outlined.Forum,
+                    "对话列表",
+                    tint = palette.textSecondary,
+                    modifier = Modifier.size(19.dp)
                 )
             }
             if (state.aiMessages.isNotEmpty()) {

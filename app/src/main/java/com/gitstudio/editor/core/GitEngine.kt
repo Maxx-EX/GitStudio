@@ -218,8 +218,25 @@ class GitEngine(context: Context) {
     private fun discover(base: String, token: String, service: String): String {
         val url = "$base/info/refs?service=git-$service"
         client.newCall(requestBuilder(url, token).get().build()).execute().use { resp ->
-            if (resp.code == 401 || resp.code == 403) {
-                throw GitException("认证失败（HTTP ${resp.code}），请检查 Personal Access Token 权限")
+            if (resp.code == 401) {
+                throw GitException(
+                    "Token 无效或已过期（401），也可能是网络代理拦了请求。公开仓库克隆可以留空 Token；" +
+                        "私有仓库请去 GitHub → Settings → Developer settings → Personal access tokens " +
+                        "重新生成，勾选 repo 权限。"
+                )
+            }
+            if (resp.code == 403) {
+                val hint = resp.header("X-RateLimit-Remaining") == "0"
+                throw GitException(
+                    if (hint) "GitHub 限流了（403，剩余配额为 0），等几分钟再试。"
+                    else "Token 没有这个仓库的权限（403）。确认勾了 repo，并且是该仓库的协作者（组织仓库还要额外授权）。"
+                )
+            }
+            if (resp.code == 404) {
+                throw GitException("仓库不存在或没有权限（404）。私有仓库必须带有效 Token。")
+            }
+            if (resp.code == 429) {
+                throw GitException("请求太频繁被 GitHub 拦下了（429），等一会儿再试。")
             }
             if (!resp.isSuccessful) {
                 throw GitException("无法访问仓库（HTTP ${resp.code}）：$base")
