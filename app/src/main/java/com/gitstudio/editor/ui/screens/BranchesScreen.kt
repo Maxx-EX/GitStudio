@@ -21,6 +21,7 @@ import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -86,8 +87,11 @@ fun BranchesScreen(vm: MainViewModel, state: UiState) {
                 )
             }
 
+            val normalBranches = state.branches.filterNot { it.name.startsWith("backup/") }
+            val backupBranches = state.branches.filter { it.name.startsWith("backup/") }
+
             LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp)) {
-                items(state.branches, key = { it.name }) { branch ->
+                items(normalBranches, key = { it.name }) { branch ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -142,6 +146,65 @@ fun BranchesScreen(vm: MainViewModel, state: UiState) {
                 }
                 if (state.branches.isEmpty()) {
                     item { EmptyHint("还没有分支", "创建一次提交后会自动生成 main 分支") }
+                }
+                if (backupBranches.isNotEmpty()) {
+                    item {
+                        Row(
+                            Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Outlined.History,
+                                null,
+                                tint = palette.textTertiary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                "更新前的自动备份",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.textTertiary
+                            )
+                        }
+                    }
+                    items(backupBranches, key = { it.name }) { branch ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 3.dp)
+                                .background(palette.surfaceSunken.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+                                .clickable { vm.switchBranch(branch.name) }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    branch.name.removePrefix("backup/"),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = palette.text
+                                )
+                                Text(
+                                    branch.sha.take(10),
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.5.sp,
+                                    color = palette.textTertiary
+                                )
+                            }
+                            Pill("恢复", palette.accent, palette.accentSoft)
+                            Spacer(Modifier.width(4.dp))
+                            IconButton(
+                                onClick = { pendingDelete = branch.name },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(
+                                    Icons.Outlined.DeleteOutline,
+                                    "删除",
+                                    tint = palette.textTertiary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
                 }
                 item { Spacer(Modifier.height(90.dp)) }
             }

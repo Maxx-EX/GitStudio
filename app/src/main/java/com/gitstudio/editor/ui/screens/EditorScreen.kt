@@ -31,6 +31,8 @@ import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Undo
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -235,6 +237,14 @@ private fun EditorPane(
 ) {
     val palette = GitTheme.palette
     val scroll = rememberScrollState()
+    var showFind by remember(path) { mutableStateOf(false) }
+    var findText by remember(path) { mutableStateOf("") }
+    var replaceText by remember(path) { mutableStateOf("") }
+
+    val matchCount = remember(text, findText) {
+        if (findText.isEmpty()) 0
+        else text.split(findText).size - 1
+    }
 
     LaunchedEffect(path, text) {
         if (settings.autoSave && dirty) {
@@ -318,8 +328,67 @@ private fun EditorPane(
                 fontSize = 11.sp,
                 color = if (dirty) palette.warning else palette.textTertiary
             )
+            IconButton(onClick = { showFind = !showFind }, modifier = Modifier.size(34.dp)) {
+                Icon(
+                    Icons.Outlined.Search,
+                    "查找",
+                    tint = if (showFind) palette.primary else palette.textSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
             IconButton(onClick = { vm.saveActive() }, modifier = Modifier.size(34.dp)) {
                 Icon(Icons.Outlined.Save, "保存", tint = palette.primary, modifier = Modifier.size(19.dp))
+            }
+        }
+
+        if (showFind) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(palette.surfaceSunken.copy(alpha = 0.55f))
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = findText,
+                        onValueChange = { findText = it },
+                        placeholder = { Text("查找") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        if (findText.isEmpty()) "" else "$matchCount 处",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (matchCount > 0) palette.primaryDeep else palette.textTertiary
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = replaceText,
+                        onValueChange = { replaceText = it },
+                        placeholder = { Text("替换为") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        onClick = {
+                            if (findText.isNotEmpty()) {
+                                vm.updateActiveText(text.replace(findText, replaceText))
+                            }
+                        },
+                        enabled = findText.isNotEmpty() && matchCount > 0,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.primary)
+                    ) {
+                        Text("全部替换", fontSize = 12.sp)
+                    }
+                }
             }
         }
 

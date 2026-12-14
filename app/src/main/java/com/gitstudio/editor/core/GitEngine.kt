@@ -326,6 +326,20 @@ class GitEngine(context: Context) {
         return -1
     }
 
+    /** 把当前 HEAD 写到一个 backup/ 前缀的分支上，返回分支名。 */
+    fun backupBranch(repo: String): String {
+        val head = headSha(repo)
+        if (head.isEmpty()) return ""
+        val stamp = java.text.SimpleDateFormat("MMdd-HHmm", java.util.Locale.US)
+            .format(java.util.Date())
+        var name = "backup/$stamp"
+        var n = 1
+        while (NativeGit.resolve(repo, "refs/heads/$name") != null) {
+            name = "backup/$stamp-${n++}"
+        }
+        return if (NativeGit.writeRef(repo, "refs/heads/$name", head) >= 0) name else ""
+    }
+
     fun defaultWorkspace(): File {
         val dir = File(appContext.filesDir, "projects")
         if (!dir.exists()) dir.mkdirs()

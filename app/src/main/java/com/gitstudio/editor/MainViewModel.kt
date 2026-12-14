@@ -412,6 +412,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val branch = _state.value.branch.ifBlank { remote.branch.ifBlank { "main" } }
         viewModelScope.launch {
             _state.update { it.copy(loading = true, busyLabel = "正在拉取…") }
+            var backupBranch = ""
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     runCatching {
@@ -421,12 +422,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         )
                         snapshotStore.prune(settingsStore.current.backupRetention)
                     }
+                    // 更新前把本地头存成一个备份分支，避免强制对齐时丢掉本地提交
+                    backupBranch = runCatching { engine.backupBranch(repo()) }.getOrDefault("")
                     engine.fetch(repo(), remote, branch)
                 }
             }
             result.onSuccess { fetched ->
-                _state.update { it.copy(loading = false, busyLabel = null) }
-                showMessage(if (fetched.upToDate) "已是最新" else "已更新到 ${fetched.sha.take(7)}")
+                _state.update {
+                    it.copy(
+                        loading = false,
+                        busyLabel = null,
+                        remoteSha = fetched.sha,
+                        remoteCheckedAt = System.currentTimeMillis()
+                    )
+                }
+                showMessage(
+                    when {
+                        fetched.upToDate -> "已是最新"
+                        backupBranch.isNotEmpty() -> "已更新到 ${fetched.sha.take(7)}，原状态存为 $backupBranch"
+                        else -> "已更新到 ${fetched.sha.take(7)}"
+                    }
+                )
                 refresh()
             }.onFailure { e ->
                 _state.update {

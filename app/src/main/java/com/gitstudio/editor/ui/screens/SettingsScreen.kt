@@ -71,7 +71,7 @@ import com.gitstudio.editor.ui.theme.Ink
 import com.gitstudio.editor.ui.theme.InkDark
 import com.gitstudio.editor.ui.theme.InkEye
 
-private const val VERSION_NAME = "0.4.0"
+private const val VERSION_NAME = "0.5.0"
 
 @Composable
 fun SettingsScreen(vm: MainViewModel, settings: AppSettings) {
