@@ -8,6 +8,23 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.ui.window.Dialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -83,6 +100,7 @@ import com.gitstudio.editor.ui.screens.SearchScreen
 import com.gitstudio.editor.ui.screens.SettingsScreen
 import com.gitstudio.editor.ui.screens.SnapshotsScreen
 import com.gitstudio.editor.ui.screens.StatsScreen
+import com.gitstudio.editor.ui.screens.TodosScreen
 import com.gitstudio.editor.ui.theme.GitTheme
 
 private data class Tab(val id: String, val label: String, val icon: ImageVector)
@@ -125,42 +143,20 @@ fun AppRoot(vm: MainViewModel) {
     val upd = state.appUpdate
 
     if (upd != null) {
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { vm.dismissAppUpdate() },
-            title = { Text("发现新版本 ${upd.version}") },
-            text = {
-                Column {
-                    Text(
-                        "当前是 0.9.x，新版本已发布在 GitHub Releases。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.textSecondary
+        UpdateDialog(
+            update = upd,
+            current = CURRENT_VERSION,
+            onDismiss = { vm.dismissAppUpdate() },
+            onDownload = {
+                val url = upd.apkUrl ?: upd.pageUrl
+                runCatching {
+                    context.startActivity(
+                        android.content.Intent(
+                            android.content.Intent.ACTION_VIEW,
+                            android.net.Uri.parse(url)
+                        )
                     )
-                    if (upd.notes.isNotBlank()) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            upd.notes.take(400),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.text
-                        )
-                    }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val url = upd.apkUrl ?: upd.pageUrl
-                    runCatching {
-                        context.startActivity(
-                            android.content.Intent(
-                                android.content.Intent.ACTION_VIEW,
-                                android.net.Uri.parse(url)
-                            )
-                        )
-                    }
-                    vm.dismissAppUpdate()
-                }) { Text("去下载") }
-            },
-            dismissButton = {
-                TextButton(onClick = { vm.dismissAppUpdate() }) { Text("稍后") }
             }
         )
     }
@@ -175,6 +171,7 @@ fun AppRoot(vm: MainViewModel) {
             "search" -> "搜索"
             "rules" -> "拦截规则"
             "aiSessions" -> "对话"
+            "todos" -> "待办扫描"
             else -> ""
         }
 
@@ -272,6 +269,11 @@ fun AppRoot(vm: MainViewModel) {
                                     target == "settings" -> SettingsScreen(vm, settings) { overlay = "rules" }
                                     target == "stats" -> StatsScreen(state)
                                     target == "rules" -> RulesScreen(vm, state)
+                                    target == "todos" -> TodosScreen(vm, state) { path ->
+                                        vm.openFile(path)
+                                        tab = "editor"
+                                        overlay = null
+                                    }
                                     target == "branches" -> BranchesScreen(vm, state)
                                     target == "ai" -> AiScreen(
                                         vm = vm,
@@ -303,6 +305,8 @@ fun AppRoot(vm: MainViewModel) {
                                         onOpenSnapshots = { tab = "snapshots" },
                                         onGoChanges = { tab = "changes" },
                                         onOpenAi = { overlay = "ai" },
+                                        onOpenRules = { overlay = "rules" },
+                                        onOpenTodos = { overlay = "todos" },
                                         onSearch = { overlay = "search" }
                                     )
                                     target == "changes" -> ChangesScreen(vm, state, settings.fontSize)
@@ -327,37 +331,181 @@ fun AppRoot(vm: MainViewModel) {
     }
 }
 
+
+private const val CURRENT_VERSION = "0.12.0"
+
+/** 更新弹窗：不用系统 AlertDialog，改成和主界面同一套玻璃卡片。 */
 @Composable
-private fun BottomNav(current: String, onSelect: (String) -> Unit) {
+private fun UpdateDialog(
+    update: com.gitstudio.editor.core.AppUpdate,
+    current: String,
+    onDismiss: () -> Unit,
+    onDownload: () -> Unit
+) {
     val palette = GitTheme.palette
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-    ) {
-        GlassPanel(corner = 24.dp) {
-            NavigationBar(
-                containerColor = Color.Transparent,
-                tonalElevation = 0.dp,
-                modifier = Modifier.height(62.dp)
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(26.dp))
+                .background(
+                    Brush.verticalGradient(
+                        listOf(palette.surfaceRaised, palette.surface)
+                    )
+                )
+                .border(1.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(26.dp))
+                .padding(22.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .size(42.dp)
+                        .background(palette.primary, RoundedCornerShape(13.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Outlined.CloudUpload, null, tint = Color.White, modifier = Modifier.size(21.dp))
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("发现新版本", style = MaterialTheme.typography.titleMedium, color = palette.text)
+                    Spacer(Modifier.height(2.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Pill("v${update.version}", palette.primaryDeep, palette.primarySoft)
+                        Spacer(Modifier.width(6.dp))
+                        Text("当前 v$current", fontSize = 11.sp, color = palette.textTertiary)
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+            Text("更新内容", style = MaterialTheme.typography.labelMedium, color = palette.textSecondary)
+            Spacer(Modifier.height(6.dp))
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 220.dp)
+                    .background(palette.surfaceSunken.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+                    .padding(12.dp)
             ) {
-                tabs.forEach { item ->
-                    NavigationBarItem(
-                        selected = current == item.id,
-                        onClick = { onSelect(item.id) },
-                        icon = { Icon(item.icon, item.label, modifier = Modifier.size(21.dp)) },
-                        label = { Text(item.label, fontSize = 10.5.sp) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = palette.primaryDeep,
-                            selectedTextColor = palette.primaryDeep,
-                            indicatorColor = palette.primarySoft,
-                            unselectedIconColor = palette.textTertiary,
-                            unselectedTextColor = palette.textTertiary
-                        )
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        update.notes.ifBlank { "包含界面优化与稳定性修复。" },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary,
+                        lineHeight = 18.sp
                     )
                 }
             }
+
+            Spacer(Modifier.height(16.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("稍后", color = palette.textSecondary)
+                }
+                Button(
+                    onClick = onDownload,
+                    modifier = Modifier.weight(1.4f),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.primary)
+                ) {
+                    Text("去下载 APK")
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun BottomNav(current: String, onSelect: (String) -> Unit) {
+    val palette = GitTheme.palette
+    val dark = palette.background.luminance() < 0.4f
+    val shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(14.dp, shape, clip = false, ambientColor = Color.Black.copy(alpha = 0.18f), spotColor = Color.Black.copy(alpha = 0.18f)),
+        shape = shape,
+        color = Color.Transparent,
+        tonalElevation = 0.dp
+    ) {
+        Column(
+            Modifier
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            palette.surfaceRaised.copy(alpha = if (dark) 0.94f else 0.97f),
+                            palette.surface.copy(alpha = if (dark) 0.88f else 0.92f)
+                        )
+                    )
+                )
+                .border(
+                    width = 1.dp,
+                    color = if (dark) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.75f),
+                    shape = shape
+                )
+                .navigationBarsPadding()
+        ) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                tabs.forEach { item ->
+                    NavCell(
+                        tab = item,
+                        active = current == item.id,
+                        modifier = Modifier.weight(1f)
+                    ) { onSelect(item.id) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NavCell(
+    tab: Tab,
+    active: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val palette = GitTheme.palette
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.92f else 1f, tween(120), label = "navScale")
+    val bg by animateColorAsState(
+        if (active) palette.primarySoft.copy(alpha = 0.85f) else Color.Transparent,
+        tween(180),
+        label = "navBg"
+    )
+
+    Column(
+        modifier = modifier
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clip(RoundedCornerShape(16.dp))
+            .background(bg)
+            .clickable(interactionSource = interaction, indication = null) { onClick() }
+            .padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(
+            tab.icon,
+            tab.label,
+            tint = if (active) palette.primaryDeep else palette.textTertiary,
+            modifier = Modifier.size(21.dp)
+        )
+        Spacer(Modifier.height(3.dp))
+        Text(
+            tab.label,
+            fontSize = 10.5.sp,
+            color = if (active) palette.primaryDeep else palette.textTertiary
+        )
     }
 }
 
@@ -511,6 +659,7 @@ private fun OverlayBar(
         Modifier
             .fillMaxWidth()
             .background(palette.background)
+            .statusBarsPadding()
     ) {
         Row(
             modifier = Modifier

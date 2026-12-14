@@ -631,6 +631,159 @@ object LanguageRegistry {
         annotationPrefix = null, lineOriented = true
     )
 
+    private val dlang = LanguageSpec(
+        id = "d", displayName = "D", extensions = listOf("d", "di"),
+        keywords = kws("""abstract alias align asm assert auto body bool break case cast catch class
+        const continue debug default delegate delete deprecated do double else enum export extern
+        final finally float for foreach foreach_reverse function goto if immutable import in inout
+        int interface invariant is lazy long macro mixin module new nothrow null out override
+        package pragma private protected public pure real ref return scope shared short static
+        struct super switch synchronized template this throw try typedef typeid typeof ubyte
+        ucent uint ulong union unittest ushort version void volatile wchar while with __gshared
+        __traits"""),
+        types = kws("""string wstring dstring size_t ptrdiff_t Object Exception Throwable""")
+    )
+
+    private val vala = LanguageSpec(
+        id = "vala", displayName = "Vala", extensions = listOf("vala", "vapi"),
+        keywords = kws("""abstract as async base break case catch class const construct continue
+        default delegate delete do dynamic else enum errordomain extern false finally for foreach
+        get if in inline interface internal is lock loop namespace new null out override owned
+        private protected public ref return set signal sizeof static struct switch this throw
+        throws true try typeof unowned using value var virtual void volatile weak while yield
+        get set"""),
+        types = kws("""int int8 int16 int32 int64 uint uint8 uint16 uint32 uint64 float double bool
+        char string void unichar size_t Object GLib List Array HashMap""")
+    )
+
+    private val ada = LanguageSpec(
+        id = "ada", displayName = "Ada", extensions = listOf("adb", "ads", "ada"),
+        keywords = kws("""abort abs abstract accept access aliased all array at begin body case
+        constant declare delay delta digits do else elsif end entry exception exit for function
+        generic goto if in interface is limited loop mod new not null of or others out overriding
+        package pragma private procedure protected raise range record rem renames requeue return
+        reverse select separate some subtype synchronized tagged task terminate then type until
+        use when while with xor"""),
+        types = kws("""Integer Natural Positive Float Boolean Character String Duration Time"""),
+        lineComments = listOf("--"), blockCommentStart = null, blockCommentEnd = null,
+        caseInsensitive = true, annotationPrefix = null
+    )
+
+    private val nix = LanguageSpec(
+        id = "nix", displayName = "Nix", extensions = listOf("nix"),
+        keywords = kws("""assert else if in inherit let or rec then with import builtins derivation
+        map filter foldl concatStringsSep toString throw abort"""),
+        types = kws("""true false null int float string path list attrs set"""),
+        lineComments = listOf("#"), blockCommentStart = "/*", blockCommentEnd = "*/",
+        annotationPrefix = null
+    )
+
+    private val hcl = LanguageSpec(
+        id = "hcl", displayName = "HCL / Terraform", extensions = listOf("tf", "tfvars", "hcl", "nomad"),
+        keywords = kws("""resource data variable output module provider terraform locals backend
+        count for_each depends_on lifecycle provisioner dynamic content when if else for in
+        true false null"""),
+        types = kws("""string number bool list map object set any tuple"""),
+        lineComments = listOf("#", "//"), annotationPrefix = null
+    )
+
+    private val batch = LanguageSpec(
+        id = "batch", displayName = "Batch", extensions = listOf("bat", "cmd"),
+        keywords = kws("""call cd chdir cls copy del dir echo else endlocal erase exit for goto if
+        md mkdir move path pause popd prompt pushd rd rem ren rename rmdir set setlocal shift
+        start time title type verify vol"""),
+        types = kws("""errorlevel cmdextversion defined exist not"""),
+        lineComments = listOf("rem", "::"), blockCommentStart = null, blockCommentEnd = null,
+        caseInsensitive = true, annotationPrefix = null
+    )
+
+    private val awk = LanguageSpec(
+        id = "awk", displayName = "Awk", extensions = listOf("awk"),
+        keywords = kws("""BEGIN END BEGINFILE ENDFILE break continue delete do else exit for
+        function getline if in next nextfile print printf return while"""),
+        types = kws("""ARGC ARGV CONVFMT ENVIRON FILENAME FNR FS NF NR OFMT OFS ORS RLENGTH RS RSTART
+        SUBSEP length substr index split sub gsub match sprintf sin cos atan2 exp log sqrt int rand
+        srand tolower toupper system close fflush"""),
+        lineComments = listOf("#"), blockCommentStart = null, blockCommentEnd = null,
+        annotationPrefix = null
+    )
+
+    private val tcl = LanguageSpec(
+        id = "tcl", displayName = "Tcl", extensions = listOf("tcl", "tk"),
+        keywords = kws("""after append array break case catch continue default else elseif error
+        eval exec exit expr for foreach global if incr namespace proc puts regexp regsub return
+        set source switch then unset uplevel variable while"""),
+        types = kws("""string list dict integer double boolean"""),
+        lineComments = listOf("#"), blockCommentStart = null, blockCommentEnd = null,
+        annotationPrefix = null
+    )
+
+    private val shader = LanguageSpec(
+        id = "glsl", displayName = "GLSL / Shader",
+        extensions = listOf("glsl", "vert", "frag", "comp", "geom", "tesc", "tese", "hlsl", "wgsl", "metal", "shader"),
+        keywords = kws("""attribute const uniform varying buffer shared coherent volatile restrict
+        readonly writeonly layout centroid flat smooth noperspective patch sample break continue
+        do for while switch case default if else discard return struct in out inout float double
+        int uint bool void vec2 vec3 vec4 ivec2 ivec3 ivec4 uvec2 uvec3 uvec4 bvec2 bvec3 bvec4
+        mat2 mat3 mat4 mat2x2 mat3x3 mat4x4 sampler2D samplerCube precision highp mediump lowp
+        fn let var struct impl trait vertex fragment compute"""),
+        types = kws("""texture texture2D textureCube mix clamp normalize dot cross length reflect
+        refract pow exp log sqrt abs sin cos tan atan min max step smoothstep fract floor ceil
+        mod fma""")
+    )
+
+    private val elm = LanguageSpec(
+        id = "elm", displayName = "Elm", extensions = listOf("elm"),
+        keywords = kws("""module where import exposing as port type alias if then else case of let
+        in infix infixl infixr effect command subscription program"""),
+        types = kws("""Int Float Bool String Char List Maybe Result Dict Set Cmd Sub Program Html"""),
+        lineComments = listOf("--"), blockCommentStart = "{-", blockCommentEnd = "-}",
+        annotationPrefix = null
+    )
+
+    private val haxe = LanguageSpec(
+        id = "haxe", displayName = "Haxe", extensions = listOf("hx", "hxml"),
+        keywords = kws("""abstract break case cast catch class continue default do dynamic else
+        enum extends extern final for function if implements import inline interface macro new
+        operator overload override package private public return static switch this throw trace
+        try typedef untyped using var while"""),
+        types = kws("""Int Float Bool String Array Map Void Dynamic Null Any Iterator""")
+    )
+
+    private val odin = LanguageSpec(
+        id = "odin", displayName = "Odin", extensions = listOf("odin"),
+        keywords = kws("""asm auto_cast bit_field break case cast context continue defer distinct do
+        dynamic else enum fallthrough for foreign if import in map matrix not_in or_else package
+        proc return struct switch transmute typeid union using when where while"""),
+        types = kws("""bool b8 b16 b32 b64 int i8 i16 i32 i64 uint u8 u16 u32 u64 uintptr f16 f32 f64
+        complex64 complex128 rawptr string rune any typeid""")
+    )
+
+    private val gdscript = LanguageSpec(
+        id = "gdscript", displayName = "GDScript", extensions = listOf("gd"),
+        keywords = kws("""and as assert await break breakpoint class class_name const continue elif
+        else enum extends for func if in is match namespace not or pass preload return self
+        signal static super tool var while yield"""),
+        types = kws("""bool int float String Vector2 Vector3 Array Dictionary Node Node2D Node3D
+        Resource Color Transform2D Transform3D"""),
+        lineComments = listOf("#"), blockCommentStart = null, blockCommentEnd = null,
+        annotationPrefix = '@'
+    )
+
+    /** 未知扩展名的兜底：保证任何文件都有基本的字符串/注释/数字着色。 */
+    private val generic = LanguageSpec(
+        id = "generic", displayName = "代码",
+        extensions = listOf(),
+        keywords = kws("""if else for while do switch case break continue return function func def fn
+        class struct enum interface impl trait extends implements import from export package
+        namespace using include require module public private protected static const let var val
+        new delete this self super true false null nil none and or not in is as try catch finally
+        throw throws async await yield match when then end begin"""),
+        types = kws("""int long short byte float double bool boolean char string void any object array
+        list map set dict tuple vector"""),
+        lineComments = listOf("//", "#"), blockCommentStart = "/*", blockCommentEnd = "*/"
+    )
+
     private val plain = LanguageSpec(
         id = "plain", displayName = "纯文本", extensions = listOf("txt", "log", "csv", "tsv"),
         lineComments = listOf(), blockCommentStart = null, blockCommentEnd = null,
@@ -643,7 +796,8 @@ object LanguageRegistry {
         html, xml, css, json, yaml, toml, markdown, gradle, groovy, makefile,
         cmake, dockerfile, protobuf, scala, haskell, elixir, erlang, clojure, r, julia,
         matlab, fortran, cobol, pascal, vb, assembly, verilog, vhdl, solidity, zig,
-        nim, crystal, ocaml, fsharp, tex, dockerIgnoreLike, plain
+        nim, crystal, ocaml, fsharp, tex, dockerIgnoreLike, plain,
+        dlang, vala, ada, nix, hcl, batch, awk, tcl, shader, elm, haxe, odin, gdscript
     )
 
     private val byExtension: Map<String, LanguageSpec> = buildMap {
@@ -683,7 +837,11 @@ object LanguageRegistry {
             return if (looksObjc) objc else matlab
         }
 
-        if (ext.isNotEmpty()) byExtension[ext]?.let { return it }
+        if (ext.isNotEmpty()) {
+            byExtension[ext]?.let { return it }
+            // 没收录的扩展名也给基础着色，不让编辑器看起来是「没高亮」
+            return generic
+        }
         return plain
     }
 

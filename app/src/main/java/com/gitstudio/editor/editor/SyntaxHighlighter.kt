@@ -18,16 +18,16 @@ import androidx.compose.ui.text.font.FontWeight
 object SyntaxHighlighter {
 
     private class Palette(dark: Boolean) {
-        val keyword = if (dark) Color(0xFF9AA7DA) else Color(0xFF5C6799)
-        val type = if (dark) Color(0xFF8FB9BE) else Color(0xFF4A797F)
-        val string = if (dark) Color(0xFFA6C196) else Color(0xFF627F58)
-        val comment = if (dark) Color(0xFF6E7A86) else Color(0xFF97A0AA)
-        val number = if (dark) Color(0xFFD3B07E) else Color(0xFF99733F)
-        val annotation = if (dark) Color(0xFFC2A0C8) else Color(0xFF8A6E9E)
-        val function = if (dark) Color(0xFFA9C4DE) else Color(0xFF4E7093)
-        val tag = if (dark) Color(0xFF90B6D8) else Color(0xFF4A6C8F)
-        val attr = if (dark) Color(0xFFC9A98A) else Color(0xFF8A6642)
-        val preproc = if (dark) Color(0xFFC6A38C) else Color(0xFF8C6449)
+        val keyword = if (dark) Color(0xFFA9B6E8) else Color(0xFF3D5391)
+        val type = if (dark) Color(0xFF9CCBD0) else Color(0xFF2C666D)
+        val string = if (dark) Color(0xFFB2CDA2) else Color(0xFF476B3F)
+        val comment = if (dark) Color(0xFF7C8894) else Color(0xFF8A939D)
+        val number = if (dark) Color(0xFFE0BC88) else Color(0xFF8A5A1E)
+        val annotation = if (dark) Color(0xFFD0AED6) else Color(0xFF77568C)
+        val function = if (dark) Color(0xFFB4CDE6) else Color(0xFF2B5E8F)
+        val tag = if (dark) Color(0xFF9CC0E0) else Color(0xFF31547A)
+        val attr = if (dark) Color(0xFFD6B697) else Color(0xFF7A5426)
+        val preproc = if (dark) Color(0xFFD2AF98) else Color(0xFF7B5233)
     }
 
     fun highlight(text: String, path: String, dark: Boolean): AnnotatedString {

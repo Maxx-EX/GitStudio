@@ -23,6 +23,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.AccountTree
+import androidx.compose.material.icons.outlined.Checklist
+import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.ArrowBack
@@ -97,6 +100,8 @@ fun RepoScreen(
     onOpenSnapshots: () -> Unit,
     onGoChanges: () -> Unit,
     onOpenAi: () -> Unit = {},
+    onOpenRules: () -> Unit = {},
+    onOpenTodos: () -> Unit = {},
     onSearch: () -> Unit = {}
 ) {
     if (!state.hasRepo || listMode) {
@@ -192,6 +197,9 @@ fun RepoScreen(
                 onStats = onOpenStats,
                 onSnapshots = onOpenSnapshots,
                 onSearch = onSearch,
+                onTodos = onOpenTodos,
+                onRules = onOpenRules,
+                onSettings = onOpenSettings,
                 onCloseRepo = { vm.closeRepo() }
             )
         }
@@ -484,6 +492,9 @@ private fun QuickActions(
     onStats: () -> Unit,
     onSnapshots: () -> Unit,
     onSearch: () -> Unit,
+    onTodos: () -> Unit,
+    onRules: () -> Unit,
+    onSettings: () -> Unit,
     onCloseRepo: () -> Unit
 ) {
     val palette = GitTheme.palette
@@ -507,6 +518,9 @@ private fun QuickActions(
         Quick("快照备份", Icons.Outlined.Inventory2, palette.accent, palette.accentSoft) { onSnapshots() },
         Quick("项目搜索", Icons.Outlined.Search, palette.primaryDeep, palette.primarySoft) { onSearch() },
         Quick("项目列表", Icons.Outlined.FolderOpen, palette.secondary, palette.secondarySoft) { onCloseRepo() },
+        Quick("待办扫描", Icons.Outlined.Checklist, palette.accent, palette.accentSoft) { onTodos() },
+        Quick("拦截规则", Icons.Outlined.Block, palette.primaryDeep, palette.primarySoft) { onRules() },
+        Quick("设置", Icons.Outlined.Settings, palette.textSecondary, palette.surfaceSunken) { onSettings() },
         Quick("复制路径", Icons.Outlined.ContentCopy, palette.textSecondary, palette.surfaceSunken) {
             clipboard.setText(AnnotatedString(state.repoPath))
             Toast.makeText(context, "路径已复制", Toast.LENGTH_SHORT).show()

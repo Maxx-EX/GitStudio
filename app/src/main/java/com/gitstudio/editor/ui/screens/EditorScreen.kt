@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.FormatListNumbered
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Rule
 import androidx.compose.material.icons.outlined.Search
@@ -46,6 +47,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gitstudio.editor.MainViewModel
+import kotlinx.coroutines.launch
 import com.gitstudio.editor.UiState
 import com.gitstudio.editor.data.AppSettings
 import com.gitstudio.editor.editor.LanguageRegistry
@@ -239,11 +242,15 @@ private fun EditorPane(
 ) {
     val palette = GitTheme.palette
     val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    val density = androidx.compose.ui.platform.LocalDensity.current
     var showFind by remember(path) { mutableStateOf(false) }
     var syntaxIssues by remember(path) { mutableStateOf<List<com.gitstudio.editor.editor.SyntaxChecker.Issue>?>(null) }
     var liveIssues by remember(path) { mutableStateOf<List<com.gitstudio.editor.editor.SyntaxChecker.Issue>>(emptyList()) }
     var findText by remember(path) { mutableStateOf("") }
     var replaceText by remember(path) { mutableStateOf("") }
+    var showGoto by remember(path) { mutableStateOf(false) }
+    var gotoLine by remember(path) { mutableStateOf("") }
 
     val matchCount = remember(text, findText) {
         if (findText.isEmpty()) 0
@@ -360,6 +367,14 @@ private fun EditorPane(
                     modifier = Modifier.size(18.dp)
                 )
             }
+            IconButton(onClick = { showGoto = true }, modifier = Modifier.size(34.dp)) {
+                Icon(
+                    Icons.Outlined.FormatListNumbered,
+                    "跳到行",
+                    tint = palette.textSecondary,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
             IconButton(onClick = { showFind = !showFind }, modifier = Modifier.size(34.dp)) {
                 Icon(
                     Icons.Outlined.Search,
@@ -466,6 +481,55 @@ private fun EditorPane(
     }
 
     // 语法体检结果
+    if (showGoto) {
+        var lineError by remember { mutableStateOf(false) }
+        val maxLine = text.count { it == '\n' } + 1
+        AlertDialog(
+            onDismissRequest = { showGoto = false },
+            title = { Text("跳到指定行") },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = gotoLine,
+                        onValueChange = {
+                            gotoLine = it.filter { ch -> ch.isDigit() }.take(7)
+                            lineError = false
+                        },
+                        label = { Text("行号（1 - $maxLine）") },
+                        singleLine = true,
+                        isError = lineError,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (lineError) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "超出范围了，这个文件只有 $maxLine 行",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = GitTheme.palette.danger
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val target = gotoLine.toIntOrNull() ?: 0
+                    if (target !in 1..maxLine) {
+                        lineError = true
+                    } else {
+                        val lineStep = with(density) { (settings.fontSize + 6).sp.toPx() }
+                        showGoto = false
+                        scope.launch {
+                            scroll.animateScrollTo(((target - 1) * lineStep).toInt())
+                        }
+                    }
+                }) { Text("跳转") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showGoto = false }) { Text("取消") }
+            }
+        )
+    }
+
     syntaxIssues?.let { issues ->
         AlertDialog(
             onDismissRequest = { syntaxIssues = null },

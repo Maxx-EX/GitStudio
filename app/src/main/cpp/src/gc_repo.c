@@ -368,7 +368,7 @@ static int is_ignored(git_repo *r, const char *rel) {
 
     const char *sources[2] = {".gitignore", ".git/info/exclude"};
     for (int s = 0; s < 2; s++) {
-        char path[1400];
+        char path[4096];
         repo_path(r, path, sizeof(path), sources[s]);
         gc_buf buf;
         gc_buf_init(&buf);
@@ -437,7 +437,7 @@ static void str_list_add(str_list *list, const char *s) {
 
 static void walk_worktree(git_repo *r, const char *rel, str_list *files, int depth) {
     if (depth > 12) return;
-    char dir[1400];
+    char dir[4096];
     repo_path(r, dir, sizeof(dir), rel);
 
     DIR *d = opendir(dir);
@@ -451,7 +451,7 @@ static void walk_worktree(git_repo *r, const char *rel, str_list *files, int dep
         if (*rel) snprintf(child_rel, sizeof(child_rel), "%s/%s", rel, ent->d_name);
         else snprintf(child_rel, sizeof(child_rel), "%s", ent->d_name);
 
-        char full[1400];
+        char full[4096];
         repo_path(r, full, sizeof(full), child_rel);
 
         struct stat st;
@@ -493,7 +493,7 @@ int gc_repo_status(git_repo *r, gc_buf *out) {
             staged = 'A';
         }
 
-        char full[1400];
+        char full[4096];
         repo_path(r, full, sizeof(full), e->path);
         int64_t size = gc_file_size(full);
         if (size < 0) {
@@ -536,7 +536,7 @@ int gc_repo_stage(git_repo *r, const char *rel) {
     gc_index idx;
     if (gc_index_load(r, &idx) != 0) return -1;
 
-    char full[1400];
+    char full[4096];
     repo_path(r, full, sizeof(full), rel);
     int64_t size = gc_file_size(full);
 
@@ -608,9 +608,9 @@ int gc_repo_discard(git_repo *r, const char *rel) {
     }
     gc_object obj;
     if (gc_object_read(r, blob, &obj) != 0) return -1;
-    char full[1400];
+    char full[4096];
     repo_path(r, full, sizeof(full), rel);
-    char dir[1400];
+    char dir[4096];
     snprintf(dir, sizeof(dir), "%s", full);
     char *slash = strrchr(dir, '/');
     if (slash) {
@@ -650,7 +650,7 @@ int gc_repo_commit(git_repo *r, const char *message, const char *author,
     /* 确保索引里的 blob 都真实存在于对象库，否则生成的提交会损坏 */
     for (uint32_t i = 0; i < idx.count; i++) {
         if (gc_object_exists(r, idx.items[i].sha)) continue;
-        char full[1400];
+        char full[4096];
         repo_path(r, full, sizeof(full), idx.items[i].path);
         gc_buf content;
         gc_buf_init(&content);
@@ -899,9 +899,9 @@ static int write_blob_to_worktree(git_repo *r, const uint8_t blob[20], const cha
     gc_object obj;
     if (gc_object_read(r, blob, &obj) != 0) return -1;
 
-    char full[1400];
+    char full[4096];
     repo_path(r, full, sizeof(full), rel);
-    char dir[1400];
+    char dir[4096];
     snprintf(dir, sizeof(dir), "%s", full);
     char *slash = strrchr(dir, '/');
     if (slash) {
@@ -1030,7 +1030,7 @@ int gc_repo_diff(git_repo *r, const char *rel, int staged, gc_buf *out) {
             if (pos >= 0) read_blob_text(r, idx.items[pos].sha, &old_text);
             gc_index_free(&idx);
         }
-        char full[1400];
+        char full[4096];
         repo_path(r, full, sizeof(full), rel);
         gc_read_file(full, &new_text);
     }
@@ -1063,9 +1063,9 @@ int gc_repo_read_file(git_repo *r, const char *rev, const char *rel, gc_buf *out
 }
 
 int gc_repo_write_worktree_file(git_repo *r, const char *rel, const char *content, size_t len) {
-    char full[1400];
+    char full[4096];
     repo_path(r, full, sizeof(full), rel);
-    char dir[1400];
+    char dir[4096];
     snprintf(dir, sizeof(dir), "%s", full);
     char *slash = strrchr(dir, '/');
     if (slash) {
@@ -1083,7 +1083,7 @@ int gc_repo_list_worktree(git_repo *r, const char *subdir, gc_buf *out) {
             free(files.items[i]);
             continue;
         }
-        char full[1400];
+        char full[4096];
         repo_path(r, full, sizeof(full), files.items[i]);
         int64_t size = gc_file_size(full);
         gc_buf_append_str(out, "f\t");
@@ -1149,7 +1149,7 @@ int gc_repo_stash(git_repo *r, const char *message, gc_buf *out) {
 
     /* 把工作区所有已跟踪文件同步进 index，保证快照完整 */
     for (uint32_t i = 0; i < idx.count; i++) {
-        char full[1400];
+        char full[4096];
         repo_path(r, full, sizeof(full), idx.items[i].path);
         int64_t size = gc_file_size(full);
         if (size >= 0) {

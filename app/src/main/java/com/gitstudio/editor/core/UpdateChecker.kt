@@ -22,11 +22,12 @@ class UpdateChecker(private val repo: String = "Maxx-EX/GitStudio") {
         .readTimeout(20, TimeUnit.SECONDS)
         .build()
 
-    fun latest(currentVersion: String): AppUpdate? {
+    fun latest(currentVersion: String, token: String = ""): AppUpdate? {
         val request = okhttp3.Request.Builder()
             .url("https://api.github.com/repos/$repo/releases/latest")
             .addHeader("Accept", "application/vnd.github+json")
             .addHeader("User-Agent", "GitStudio-Android")
+            .apply { if (token.isNotBlank()) addHeader("Authorization", "Bearer $token") }
             .get()
             .build()
 

@@ -40,6 +40,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+/** 代码里的待办标记，扫描结果按文件聚合成一条条。 */
+data class TodoHit(
+    val path: String,
+    val line: Int,
+    val kind: String,
+    val text: String
+)
+
 data class UiState(
     val loading: Boolean = false,
     val busyLabel: String? = null,
@@ -66,6 +74,8 @@ data class UiState(
     val aiPatchPath: String = "",
     val aiPatch: String = "",
     val appUpdate: com.gitstudio.editor.core.AppUpdate? = null,
+    val todoHits: List<TodoHit> = emptyList(),
+    val todoScanning: Boolean = false,
     val aiSessions: List<AiSession> = emptyList(),
     val aiActiveSession: String = "",
     val updateChecking: Boolean = false,
@@ -297,6 +307,46 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     it.copy(loading = false, busyLabel = null, error = e.message ?: "克隆失败")
                 }
             }
+        }
+    }
+
+    /** 扫一遍仓库里的 TODO / FIXME / HACK / XXX，最多 300 条，跳过 .git 与二进制大文件 */
+    fun scanTodos() {
+        val root = _state.value.repoPath
+        if (root.isBlank()) return
+        if (_state.value.todoScanning) return
+        viewModelScope.launch {
+            _state.update { it.copy(todoScanning = true) }
+            val hits = withContext(Dispatchers.IO) {
+                val out = mutableListOf<TodoHit>()
+                runCatching {
+                    val pattern = Regex("""\b(TODO|FIXME|HACK|XXX)\b[:\s]*(.*)""")
+                    File(root).walkTopDown()
+                        .onEnter { it.name != ".git" && it.name != "build" && it.name != "node_modules" }
+                        .filter { it.isFile && it.length() in 1..300_000 }
+                        .take(900)
+                        .forEach { file ->
+                            runCatching {
+                                val rel = file.relativeTo(File(root)).path
+                                file.useLines { lines ->
+                                    lines.forEachIndexed { index, line ->
+                                        if (out.size >= 300) return@forEachIndexed
+                                        val m = pattern.find(line) ?: return@forEachIndexed
+                                        out += TodoHit(
+                                            path = rel,
+                                            line = index + 1,
+                                            kind = m.groupValues[1],
+                                            text = m.groupValues[2].trim().take(120)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                }
+                out
+            }
+            _state.update { it.copy(todoScanning = false, todoHits = hits) }
+            showMessage(if (hits.isEmpty()) "没有找到待办标记" else "找到 ${hits.size} 处待办")
         }
     }
 
@@ -560,7 +610,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     .versionName.orEmpty()
             }.getOrDefault("")
             val result = withContext(Dispatchers.IO) {
-                runCatching { updateChecker.latest(current) }
+                runCatching { updateChecker.latest(current, settingsStore.current.remote.token) }
             }
             result.onSuccess { update ->
                 _state.update { it.copy(updateChecking = false, appUpdate = update) }

@@ -307,6 +307,11 @@ FN(writeFile)(JNIEnv *env, jobject thiz, jstring repo_path, jstring file, jstrin
     char *text = to_cstr(env, content);
     git_repo repo;
     int rc = -1;
+    /* 转换失败时不能继续：否则会以 len=0 把原文件截成空文件 */
+    if (!path || !rel || !text) {
+        free(path); free(rel); free(text);
+        return -1;
+    }
     if (open_repo(path, &repo) == 0) {
         rc = gc_repo_write_worktree_file(&repo, rel, text, text ? strlen(text) : 0);
     }
