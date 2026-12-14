@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.Checklist
+import androidx.compose.material.icons.outlined.FactCheck
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Add
@@ -102,6 +103,7 @@ fun RepoScreen(
     onOpenAi: () -> Unit = {},
     onOpenRules: () -> Unit = {},
     onOpenTodos: () -> Unit = {},
+    onOpenCheck: () -> Unit = {},
     onSearch: () -> Unit = {}
 ) {
     if (!state.hasRepo || listMode) {
@@ -198,6 +200,7 @@ fun RepoScreen(
                 onSnapshots = onOpenSnapshots,
                 onSearch = onSearch,
                 onTodos = onOpenTodos,
+                onCheck = onOpenCheck,
                 onRules = onOpenRules,
                 onSettings = onOpenSettings,
                 onCloseRepo = { vm.closeRepo() }
@@ -493,6 +496,7 @@ private fun QuickActions(
     onSnapshots: () -> Unit,
     onSearch: () -> Unit,
     onTodos: () -> Unit,
+    onCheck: () -> Unit,
     onRules: () -> Unit,
     onSettings: () -> Unit,
     onCloseRepo: () -> Unit
@@ -520,7 +524,7 @@ private fun QuickActions(
         Quick("项目列表", Icons.Outlined.FolderOpen, palette.secondary, palette.secondarySoft) { onCloseRepo() },
         Quick("待办扫描", Icons.Outlined.Checklist, palette.accent, palette.accentSoft) { onTodos() },
         Quick("拦截规则", Icons.Outlined.Block, palette.primaryDeep, palette.primarySoft) { onRules() },
-        Quick("设置", Icons.Outlined.Settings, palette.textSecondary, palette.surfaceSunken) { onSettings() },
+        Quick("项目体检", Icons.Outlined.FactCheck, palette.primaryDeep, palette.primarySoft) { onCheck() },
         Quick("复制路径", Icons.Outlined.ContentCopy, palette.textSecondary, palette.surfaceSunken) {
             clipboard.setText(AnnotatedString(state.repoPath))
             Toast.makeText(context, "路径已复制", Toast.LENGTH_SHORT).show()

@@ -15,6 +15,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
@@ -92,6 +93,7 @@ import com.gitstudio.editor.ui.screens.AiScreen
 import com.gitstudio.editor.ui.screens.AiSessionsScreen
 import com.gitstudio.editor.ui.screens.BranchesScreen
 import com.gitstudio.editor.ui.screens.ChangesScreen
+import com.gitstudio.editor.ui.screens.CodeCheckScreen
 import com.gitstudio.editor.ui.screens.EditorScreen
 import com.gitstudio.editor.ui.screens.HistoryScreen
 import com.gitstudio.editor.ui.screens.RepoScreen
@@ -172,6 +174,7 @@ fun AppRoot(vm: MainViewModel) {
             "rules" -> "拦截规则"
             "aiSessions" -> "对话"
             "todos" -> "待办扫描"
+            "check" -> "项目体检"
             else -> ""
         }
 
@@ -269,6 +272,19 @@ fun AppRoot(vm: MainViewModel) {
                                     target == "settings" -> SettingsScreen(vm, settings) { overlay = "rules" }
                                     target == "stats" -> StatsScreen(state)
                                     target == "rules" -> RulesScreen(vm, state)
+                                    target == "check" -> CodeCheckScreen(
+                                        vm = vm,
+                                        state = state,
+                                        onOpenFile = { path ->
+                                            vm.openFile(path)
+                                            tab = "editor"
+                                            overlay = null
+                                        },
+                                        onOpenAi = {
+                                            vm.aiQuick(com.gitstudio.editor.data.AiAction.PROJECT)
+                                            overlay = "ai"
+                                        }
+                                    )
                                     target == "todos" -> TodosScreen(vm, state) { path ->
                                         vm.openFile(path)
                                         tab = "editor"
@@ -307,6 +323,7 @@ fun AppRoot(vm: MainViewModel) {
                                         onOpenAi = { overlay = "ai" },
                                         onOpenRules = { overlay = "rules" },
                                         onOpenTodos = { overlay = "todos" },
+                                        onOpenCheck = { overlay = "check" },
                                         onSearch = { overlay = "search" }
                                     )
                                     target == "changes" -> ChangesScreen(vm, state, settings.fontSize)
@@ -423,37 +440,71 @@ private fun UpdateDialog(
 private fun BottomNav(current: String, onSelect: (String) -> Unit) {
     val palette = GitTheme.palette
     val dark = palette.background.luminance() < 0.4f
-    val shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
 
-    Surface(
-        modifier = Modifier
+    // 液态玻璃：底层透明，中间是一块半透明的圆角玻璃胶囊，
+    // 靠多层渐变 + 亮边 + 顶部高光做出厚度和折射感。
+    Box(
+        Modifier
             .fillMaxWidth()
-            .shadow(14.dp, shape, clip = false, ambientColor = Color.Black.copy(alpha = 0.18f), spotColor = Color.Black.copy(alpha = 0.18f)),
-        shape = shape,
-        color = Color.Transparent,
-        tonalElevation = 0.dp
+            .background(Color.Transparent)
+            .navigationBarsPadding()
+            .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 8.dp)
     ) {
-        Column(
+        Box(
             Modifier
+                .fillMaxWidth()
+                .shadow(
+                    elevation = 22.dp,
+                    shape = RoundedCornerShape(28.dp),
+                    clip = false,
+                    ambientColor = palette.primary.copy(alpha = 0.20f),
+                    spotColor = palette.primary.copy(alpha = 0.28f)
+                )
+                .clip(RoundedCornerShape(28.dp))
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            palette.surfaceRaised.copy(alpha = if (dark) 0.94f else 0.97f),
-                            palette.surface.copy(alpha = if (dark) 0.88f else 0.92f)
+                            (if (dark) palette.surfaceRaised else Color.White).copy(alpha = if (dark) 0.42f else 0.62f),
+                            palette.primarySoft.copy(alpha = if (dark) 0.16f else 0.30f),
+                            (if (dark) palette.surface else Color.White).copy(alpha = if (dark) 0.55f else 0.50f)
                         )
                     )
                 )
+                .drawWithContent {
+                    drawContent()
+                    // 上沿高光：玻璃被光打亮的一条细带
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0f to Color.White.copy(alpha = if (dark) 0.16f else 0.55f),
+                            0.5f to Color.White.copy(alpha = if (dark) 0.03f else 0.10f),
+                            1f to Color.Transparent
+                        ),
+                        size = androidx.compose.ui.geometry.Size(size.width, size.height * 0.6f)
+                    )
+                    // 下沿反光，模拟厚度
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0.82f to Color.Transparent,
+                            1f to Color.White.copy(alpha = if (dark) 0.05f else 0.16f)
+                        ),
+                        size = size
+                    )
+                }
                 .border(
                     width = 1.dp,
-                    color = if (dark) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.75f),
-                    shape = shape
+                    brush = Brush.linearGradient(
+                        listOf(
+                            Color.White.copy(alpha = if (dark) 0.20f else 0.90f),
+                            Color.White.copy(alpha = if (dark) 0.06f else 0.35f),
+                            palette.primary.copy(alpha = 0.18f)
+                        )
+                    ),
+                    shape = RoundedCornerShape(28.dp)
                 )
-                .navigationBarsPadding()
+                .padding(horizontal = 6.dp, vertical = 5.dp)
         ) {
             Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 tabs.forEach { item ->
@@ -480,7 +531,7 @@ private fun NavCell(
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed) 0.92f else 1f, tween(120), label = "navScale")
     val bg by animateColorAsState(
-        if (active) palette.primarySoft.copy(alpha = 0.85f) else Color.Transparent,
+        if (active) palette.surfaceRaised.copy(alpha = 0.92f) else Color.Transparent,
         tween(180),
         label = "navBg"
     )
@@ -488,10 +539,16 @@ private fun NavCell(
     Column(
         modifier = modifier
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .clip(RoundedCornerShape(16.dp))
+            .padding(horizontal = 2.dp)
+            .clip(RoundedCornerShape(20.dp))
             .background(bg)
+            .border(
+                1.dp,
+                if (active) Color.White.copy(alpha = 0.75f) else Color.Transparent,
+                RoundedCornerShape(20.dp)
+            )
             .clickable(interactionSource = interaction, indication = null) { onClick() }
-            .padding(vertical = 6.dp),
+            .padding(vertical = 7.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Icon(
@@ -568,13 +625,14 @@ private fun MainBar(
     Box(
         Modifier
             .fillMaxWidth()
-            .background(palette.background),
+            .background(palette.background)
+            .statusBarsPadding(),
         contentAlignment = Alignment.Center
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 6.dp),
+                .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -605,11 +663,11 @@ private fun MainBar(
             }
             Spacer(Modifier.weight(1f))
             BarIcon(Icons.Outlined.Search, "搜索", enabled = hasRepo, tint = palette.textSecondary, onClick = onSearch)
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(5.dp))
             BarIcon(Icons.Outlined.AutoAwesome, "助手", enabled = true, tint = palette.primaryDeep, onClick = onAi)
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(5.dp))
             BarIcon(Icons.Outlined.Insights, "统计", enabled = hasRepo, tint = palette.textSecondary, onClick = onStats)
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(5.dp))
             BarIcon(Icons.Outlined.Settings, "设置", enabled = true, tint = palette.textSecondary, onClick = onSettings)
         }
     }

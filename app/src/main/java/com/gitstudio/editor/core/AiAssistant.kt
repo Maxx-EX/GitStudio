@@ -124,6 +124,23 @@ class AiAssistant(private val client: AiClient = AiClient()) {
         ).trim()
     }
 
+    /**
+     * 整项目体检：给一份仓库画像（结构、提交、未提交改动、依赖清单），
+     * 让模型按「架构 / 风险 / 下一步」三段给出结论。
+     */
+    fun project(cfg: AiConfig, brief: String): String {
+        if (!cfg.ready) return "还没配置密钥。先在设置里填接口地址和密钥，我再读整个项目。"
+        return client.chat(
+            cfg,
+            listOf(
+                "system" to "你是资深 Android 与 Git 工具链工程师。根据给出的仓库画像做体检，" +
+                    "输出三段小标题：架构判断、主要风险、下一步建议。每段不超过 4 条，直接说结论，" +
+                    "不要复述我给的清单，不要客套。",
+                "user" to brief
+            )
+        ).trim()
+    }
+
     fun chat(cfg: AiConfig, history: List<AiBubble>, input: String): String {
         if (!cfg.ready) {
             return "还没配置密钥，现在只能做本地分析。\n\n" +

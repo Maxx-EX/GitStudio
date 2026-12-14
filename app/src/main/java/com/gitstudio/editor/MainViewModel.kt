@@ -48,6 +48,13 @@ data class TodoHit(
     val text: String
 )
 
+/** 全仓库语法检查的一条结果 */
+data class CodeIssue(
+    val path: String,
+    val line: Int,
+    val message: String
+)
+
 data class UiState(
     val loading: Boolean = false,
     val busyLabel: String? = null,
@@ -74,6 +81,8 @@ data class UiState(
     val aiPatchPath: String = "",
     val aiPatch: String = "",
     val appUpdate: com.gitstudio.editor.core.AppUpdate? = null,
+    val codeIssues: List<CodeIssue> = emptyList(),
+    val codeChecking: Boolean = false,
     val todoHits: List<TodoHit> = emptyList(),
     val todoScanning: Boolean = false,
     val aiSessions: List<AiSession> = emptyList(),
@@ -283,9 +292,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     val dir = File(engine.defaultWorkspace(), safeName)
                     val savedToken = settingsStore.current.remote.token
+                    val effectiveToken = token.ifBlank { savedToken }
                     val remote = settingsStore.current.remote.copy(
                         url = url,
-                        token = token.ifBlank { savedToken },
+                        token = effectiveToken,
                         branch = branch
                     )
                     val fetched = engine.clone(dir.absolutePath, remote, branch)
@@ -294,7 +304,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             result.onSuccess { (path, fetched) ->
                 settingsStore.update {
-                    it.copy(remote = it.remote.copy(url = url, token = token, branch = branch))
+                    it.copy(remote = it.remote.copy(url = url, token = if (token.isNotBlank()) token else it.remote.token, branch = branch))
                 }
                 _state.update { it.copy(loading = false, busyLabel = null) }
                 openRepo(path)
@@ -347,6 +357,36 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             _state.update { it.copy(todoScanning = false, todoHits = hits) }
             showMessage(if (hits.isEmpty()) "没有找到待办标记" else "找到 ${hits.size} 处待办")
+        }
+    }
+
+    /** 全仓库语法体检：逐文件跑轻量检查，只收前 200 条 */
+    fun scanCode() {
+        val root = _state.value.repoPath
+        if (root.isBlank()) return
+        if (_state.value.codeChecking) return
+        viewModelScope.launch {
+            _state.update { it.copy(codeChecking = true) }
+            val found = withContext(Dispatchers.IO) {
+                val out = mutableListOf<CodeIssue>()
+                runCatching {
+                    File(root).walkTopDown()
+                        .onEnter { it.name != ".git" && it.name != "build" && it.name != "node_modules" }
+                        .filter { it.isFile && it.length() in 1..200_000 }
+                        .take(400)
+                        .forEach { file ->
+                            if (out.size >= 200) return@forEach
+                            val rel = file.relativeTo(File(root)).path
+                            val text = runCatching { file.readText() }.getOrNull() ?: return@forEach
+                            com.gitstudio.editor.editor.SyntaxChecker.check(text, rel).forEach { issue ->
+                                if (out.size < 200) out += CodeIssue(rel, issue.line, issue.message)
+                            }
+                        }
+                }
+                out
+            }
+            _state.update { it.copy(codeChecking = false, codeIssues = found) }
+            showMessage(if (found.isEmpty()) "没发现明显语法问题" else "发现 ${found.size} 处问题")
         }
     }
 
@@ -1116,6 +1156,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             val files = snapshot.files.map { it.path }
                             ai.readme(cfg, snapshot.repoName.ifBlank { "my-project" }, files)
                         }
+                        AiAction.PROJECT -> {
+                            ai.project(cfg, buildProjectBrief(snapshot))
+                        }
                         AiAction.MODIFY -> {
                             val tab = snapshot.tabs.firstOrNull { it.path == snapshot.activePath }
                             if (tab == null) "还没有打开文件。去「编辑」页点开一个文件，我再改。"
@@ -1190,6 +1233,51 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 persistSessions()
             }
         }
+    }
+
+    /** 拼一份给模型看的仓库画像：结构、提交、改动、依赖清单 */
+    private fun buildProjectBrief(s: UiState): String {
+        val sb = StringBuilder()
+        sb.append("仓库：").append(s.repoName).append("（分支 ").append(s.branch)
+            .append("，提交 ").append(s.commitCount).append(" 次）\n")
+
+        val paths = s.files.map { it.path }
+        sb.append("文件数：").append(paths.size).append("\n")
+        sb.append("顶层结构：").append(
+            paths.map { it.substringAfterLast('/', "") }
+                .map { p -> p.substringBefore('/') }
+                .filter { it.isNotEmpty() }
+                .distinct().take(40).joinToString(", ")
+        ).append("\n")
+
+        val important = paths.filter {
+            it.endsWith(".gradle.kts") || it.endsWith("build.gradle") || it.endsWith("AndroidManifest.xml") ||
+                it.endsWith("package.json") || it.endsWith("pubspec.yaml") || it.endsWith("Cargo.toml") ||
+                it.endsWith("requirements.txt") || it.endsWith("CMakeLists.txt") || it.endsWith("README.md")
+        }.take(20)
+        if (important.isNotEmpty()) sb.append("关键文件：").append(important.joinToString(", ")).append("\n")
+
+        val dirs = paths.mapNotNull { it.substringBefore('/', "").ifBlank { null } }
+            .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.take(12)
+        if (dirs.isNotEmpty()) {
+            sb.append("目录分布：").append(dirs.joinToString(", ") { "${it.key}(${it.value})" }).append("\n")
+        }
+
+        if (s.commits.isNotEmpty()) {
+            sb.append("最近提交：\n")
+            s.commits.take(10).forEach { c ->
+                sb.append("- ").append(c.summary.lineSequence().first().take(70)).append("\n")
+            }
+        }
+
+        if (s.changes.isNotEmpty()) {
+            sb.append("未提交改动：").append(s.changes.size).append(" 个文件\n")
+            s.changes.take(20).forEach { c -> sb.append("- ").append(c.worktree).append(" ").append(c.path).append("\n") }
+        }
+
+        val todos = s.todoHits.size
+        if (todos > 0) sb.append("待办标记：").append(todos).append(" 处\n")
+        return sb.toString()
     }
 
     /** 从模型回复里抽出第一个围栏代码块。 */
@@ -1290,7 +1378,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             else session
         }
         _state.update { it.copy(aiSessions = sessions) }
-        aiSessionStore.save(sessions)
+        viewModelScope.launch(Dispatchers.IO) { aiSessionStore.save(sessions) }
     }
 
     fun aiClear() {

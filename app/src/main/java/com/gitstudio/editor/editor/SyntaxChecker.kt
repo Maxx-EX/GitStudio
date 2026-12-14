@@ -41,7 +41,11 @@ object SyntaxChecker {
         val lineComments = spec.lineComments
         val blockStart = spec.blockCommentStart
         val blockEnd = spec.blockCommentEnd
-        val quotes = if (spec.stringDelimiters.isEmpty()) listOf('"', '\'') else spec.stringDelimiters
+        val quotes = buildSet {
+            addAll(if (spec.stringDelimiters.isEmpty()) listOf('"', '\'') else spec.stringDelimiters)
+            // JS/TS 的模板字符串可以跨行
+            if (spec.id == "js" || spec.id == "ts") add('`')
+        }
 
         var i = 0
         var inBlockComment = false
@@ -71,6 +75,24 @@ object SyntaxChecker {
                 if (nl < 0) break
                 i = nl + 1
                 continue
+            }
+
+            // Python / Ruby 的三引号块：整段跳过，避免把文档字符串误判成未闭合
+            if (spec.id == "python" || spec.id == "py") {
+                val triple = when {
+                    text.startsWith("\"\"\"", i) -> "\"\"\""
+                    text.startsWith("'''", i) -> "'''"
+                    else -> null
+                }
+                if (triple != null) {
+                    val close = text.indexOf(triple, i + 3)
+                    if (close < 0) {
+                        issues.add(Issue(lineOf(i), columnOf(i), "三引号字符串没有结束"))
+                        break
+                    }
+                    i = close + 3
+                    continue
+                }
             }
 
             if (quotes.contains(c)) {
@@ -120,6 +142,21 @@ object SyntaxChecker {
         stack.takeLast(5).forEach { (ch, offset) ->
             issues.add(Issue(lineOf(offset), columnOf(offset), "$ch 没有闭合"))
         }
-        return issues.take(80)
+        // 缩进混用：Python / YAML 这类缩进敏感的语言最容易踩
+        if (spec.id == "python") {
+            var seenTab = false
+            var seenSpace = false
+            text.lineSequence().take(4000).forEachIndexed { index, raw ->
+                val lead = raw.takeWhile { it == ' ' || it == '\t' }
+                if (lead.isNotEmpty()) {
+                    if (lead.contains('\t')) seenTab = true
+                    if (lead.contains(' ')) seenSpace = true
+                    if (seenTab && seenSpace && issues.none { it.message.startsWith("缩进") }) {
+                        issues.add(Issue(index + 1, 1, "缩进混用了 Tab 和空格"))
+                    }
+                }
+            }
+        }
+        return issues.sortedBy { it.line }.take(80)
     }
 }
