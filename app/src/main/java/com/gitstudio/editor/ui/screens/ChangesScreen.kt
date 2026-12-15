@@ -85,7 +85,11 @@ fun ChangesScreen(vm: MainViewModel, state: UiState, fontSize: Int) {
             item {
                 SectionCard(
                     title = "提交",
-                    subtitle = if (state.stagedCount == 0) "暂存区为空" else "已暂存 ${state.stagedCount} 个文件"
+                    subtitle = when {
+                        state.stagedCount > 0 -> "已暂存 ${state.stagedCount} 个文件"
+                        state.changedCount > 0 -> "有 ${state.changedCount} 个改动，提交时自动全部暂存"
+                        else -> "暂存区为空"
+                    }
                 ) {
                     Column {
                         OutlinedTextField(
@@ -123,11 +127,8 @@ fun ChangesScreen(vm: MainViewModel, state: UiState, fontSize: Int) {
                             )
                             Spacer(Modifier.weight(1f))
                             Button(
-                                onClick = {
-                                    vm.commit(message, amend)
-                                    if (message.isNotBlank()) vm.setCommitDraft("")
-                                },
-                                enabled = state.stagedCount > 0 && message.isNotBlank(),
+                                onClick = { vm.commit(message, amend) },
+                                enabled = state.changedCount > 0 && message.isNotBlank() && !state.loading,
                                 shape = RoundedCornerShape(12.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = palette.primary),
                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)

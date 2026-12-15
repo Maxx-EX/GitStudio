@@ -64,6 +64,21 @@ class GitHubApi(private val defaultRepo: String = "Maxx-EX/GitStudio") {
         }.getOrNull()
     }
 
+    /** 这个 Token 属于谁，用来拼 owner/name 地址 */
+    fun currentLogin(token: String): String = runCatching {
+        val request = Request.Builder()
+            .url("https://api.github.com/user")
+            .addHeader("Authorization", "Bearer $token")
+            .addHeader("Accept", "application/vnd.github+json")
+            .addHeader("User-Agent", "GitStudio/Android")
+            .get()
+            .build()
+        http.newCall(request).execute().use { resp ->
+            if (!resp.isSuccessful) return ""
+            JSONObject(resp.body?.string().orEmpty()).optString("login")
+        }
+    }.getOrDefault("")
+
     /** 在我的账号下建一个空仓库，返回 clone 地址（https） */
     fun createRepo(token: String, name: String, isPrivate: Boolean = true): String {
         val payload = JSONObject()
@@ -113,6 +128,112 @@ class GitHubApi(private val defaultRepo: String = "Maxx-EX/GitStudio") {
             }
         }
     }
+
+    // ------------------------------------------------------------------
+    // Actions：远程构建
+    // ------------------------------------------------------------------
+
+    /** 一次 Actions 运行。status=running/queued/completed，conclusion 只有跑完才有 */
+    data class CiRun(
+        val id: Long,
+        val name: String,
+        val number: Int,
+        val status: String,
+        val conclusion: String?,
+        val branch: String,
+        val event: String,
+        val url: String,
+        val createdAt: String
+    )
+
+    private fun apiGet(token: String, path: String): JSONObject {
+        val request = Request.Builder()
+            .url("https://api.github.com$path")
+            .addHeader("Authorization", "Bearer $token")
+            .addHeader("Accept", "application/vnd.github+json")
+            .addHeader("User-Agent", "GitStudio/Android")
+            .get()
+            .build()
+        http.newCall(request).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            when {
+                resp.code == 401 -> throw GitException("Token 无效，去设置里重新填一下")
+                resp.code == 403 -> throw GitException("没有权限（403）：Token 可能缺少 workflow 或 repo 权限")
+                resp.code == 404 -> throw GitException("仓库或 Actions 不存在（404）")
+                !resp.isSuccessful -> throw GitException("请求失败（HTTP ${resp.code}）")
+            }
+            return JSONObject(body)
+        }
+    }
+
+    /** 最近的构建记录，最多 8 条 */
+    fun ciRuns(token: String, owner: String, repo: String): List<CiRun> {
+        val obj = apiGet(token, "/repos/$owner/$repo/actions/runs?per_page=8")
+        val arr = obj.optJSONArray("workflow_runs") ?: return emptyList()
+        val list = ArrayList<CiRun>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            list += CiRun(
+                id = o.optLong("id"),
+                name = o.optString("name").ifBlank { o.optString("display_title") },
+                number = o.optInt("run_number"),
+                status = o.optString("status"),
+                conclusion = o.optString("conclusion").takeIf { it.isNotBlank() && it != "null" },
+                branch = o.optString("head_branch"),
+                event = o.optString("event"),
+                url = o.optString("html_url"),
+                createdAt = o.optString("created_at")
+            )
+        }
+        return list
+    }
+
+    /** 手动触发一次构建：先找到 android.yml 的 workflow id，再 dispatch */
+    fun ciDispatch(token: String, owner: String, repo: String, ref: String): String {
+        val wf = apiGet(token, "/repos/$owner/$repo/actions/workflows")
+        val arr = wf.optJSONArray("workflows") ?: throw GitException("这个仓库还没有配置 Actions")
+        var id = 0L
+        var name = ""
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val path = o.optString("path")
+            if (path.endsWith("android.yml") || path.endsWith("android.yaml")) {
+                id = o.optLong("id")
+                name = o.optString("name")
+                break
+            }
+        }
+        if (id == 0L) throw GitException("没找到 .github/workflows/android.yml，先把工作流推上去")
+        val request = Request.Builder()
+            .url("https://api.github.com/repos/$owner/$repo/actions/workflows/$id/dispatches")
+            .addHeader("Authorization", "Bearer $token")
+            .addHeader("Accept", "application/vnd.github+json")
+            .addHeader("User-Agent", "GitStudio/Android")
+            .post(JSONObject().put("ref", ref).toString().toRequestBody(json))
+            .build()
+        http.newCall(request).execute().use { resp ->
+            when {
+                resp.code == 401 -> throw GitException("Token 无效，重新登录一下")
+                resp.code == 403 -> throw GitException("没有触发构建的权限（403）：Token 需要 workflow 权限")
+                resp.code == 404 -> throw GitException("分支 $ref 上还没有这个工作流")
+                resp.code == 422 -> throw GitException("分支或参数不对，GitHub 拒绝了这次触发（422）")
+                !resp.isSuccessful -> throw GitException("触发失败（HTTP ${resp.code}）")
+            }
+            return name.ifBlank { "构建" }
+        }
+    }
+
+    /** 最近一次未过期构建产物的下载地址 */
+    fun ciArtifacts(token: String, owner: String, repo: String): String {
+        val obj = apiGet(token, "/repos/$owner/$repo/actions/artifacts?per_page=5")
+        val arr = obj.optJSONArray("artifacts") ?: return ""
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            if (!o.optBoolean("expired")) return o.optString("archive_download_url")
+        }
+        return ""
+    }
+
 }
 /**
  * 从 https://github.com/owner/repo(.git) 里取出 owner 与 repo。

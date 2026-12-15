@@ -248,7 +248,7 @@ object ProjectContext {
             if (raw.isBlank()) continue
             val lang = runCatching { LanguageRegistry.displayName(rel) }.getOrDefault("")
             val head = "\n===== 文件：$rel（$lang，${raw.lines().size} 行）=====\n"
-            val body = if (raw.length > 24_000) raw.take(24_000) + "\n…（文件过长，本批只读前 24000 字符）" else raw
+            val body = if (raw.length > 120_000) raw.take(120_000) + "\n…（文件过长，本批只读前 120000 字符）" else raw
             if (sb.length + head.length + body.length > batchChars && sb.isNotEmpty()) flush()
             if (result.size >= maxBatches) break
             sb.append(head).append(body).append("\n")

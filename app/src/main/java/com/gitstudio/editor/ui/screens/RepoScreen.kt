@@ -251,6 +251,115 @@ fun RepoScreen(
         }
 
         item {
+            val palette2 = GitTheme.palette
+            val uri = androidx.compose.ui.platform.LocalUriHandler.current
+            SectionCard(
+                title = "远程构建",
+                subtitle = if (state.ciRuns.isEmpty()) "GitHub Actions"
+                else "最近 ${state.ciRuns.size} 次运行",
+                trailing = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(
+                            onClick = { vm.ciRefresh() },
+                            enabled = !state.ciLoading,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            if (state.ciLoading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(13.dp),
+                                    strokeWidth = 1.6.dp,
+                                    color = palette2.primaryDeep
+                                )
+                            } else {
+                                Icon(
+                                    Icons.Outlined.Refresh,
+                                    null,
+                                    tint = palette2.primaryDeep,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                        }
+                        TextButton(
+                            onClick = { vm.ciDispatch() },
+                            enabled = !state.ciDispatching,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                if (state.ciDispatching) "触发中…" else "立即构建",
+                                fontSize = 12.sp,
+                                color = palette2.primaryDeep
+                            )
+                        }
+                    }
+                }
+            ) {
+                Column {
+                    state.ciMessage?.let {
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette2.textSecondary
+                        )
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    if (state.ciRuns.isEmpty()) {
+                        Text(
+                            "提交里带了 .github/workflows/android.yml 之后，这里就能一键让云端打包，手机不用自己编译。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette2.textTertiary
+                        )
+                    } else {
+                        state.ciRuns.take(5).forEachIndexed { i, run ->
+                            val (dot, label) = when {
+                                run.status != "completed" -> palette2.warning to "进行中"
+                                run.conclusion == "success" -> palette2.secondary to "成功"
+                                run.conclusion == "cancelled" -> palette2.textTertiary to "已取消"
+                                else -> palette2.danger to "失败"
+                            }
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable { if (run.url.isNotBlank()) uri.openUri(run.url) }
+                                    .padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    Modifier
+                                        .size(7.dp)
+                                        .background(dot, CircleShape)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        "#${run.number} ${run.name}",
+                                        fontSize = 12.5.sp,
+                                        color = palette2.text,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        "${run.branch} · ${run.event} · ${run.createdAt.take(16).replace('T', ' ')}",
+                                        fontSize = 10.sp,
+                                        color = palette2.textTertiary,
+                                        maxLines = 1
+                                    )
+                                }
+                                Text(label, fontSize = 11.sp, color = dot)
+                            }
+                            if (i != state.ciRuns.take(5).lastIndex) {
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(1.dp)
+                                        .background(palette2.divider)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
             SectionCard(
                 title = "最近打开",
                 subtitle = "多仓库工作区，点击切换"

@@ -133,7 +133,7 @@ class AiAssistant(private val client: AiClient = AiClient()) {
     fun stream(
         cfg: AiConfig,
         messages: List<Pair<String, String>>,
-        budgetChars: Int = 150_000,
+        budgetChars: Int = 600_000,
         onDelta: (String) -> Unit
     ): String = client.chatStream(cfg, messages, budgetChars, onDelta)
 
@@ -202,7 +202,7 @@ class AiAssistant(private val client: AiClient = AiClient()) {
         var packNote = ""
         val seed = if (root != null) {
             onStage("扫描仓库文件…")
-            val pack = ProjectContext.pack(root, ask, budget = 52_000)
+            val pack = ProjectContext.pack(root, ask, budget = 160_000)
             packNote = "已读入 ${pack.fileCount} 个文件 / ${pack.chars} 字符" +
                 if (pack.truncated) "（超出预算部分已截断）" else ""
             onStage(packNote)
@@ -296,7 +296,7 @@ class AiAssistant(private val client: AiClient = AiClient()) {
         fun ask1(body: String): String = client.chat(
             cfg,
             workspaceMessages(body, ask, fileCount),
-            budgetChars = 150_000
+            budgetChars = 600_000
         ).trim()
 
         return try {
@@ -373,7 +373,7 @@ class AiAssistant(private val client: AiClient = AiClient()) {
         fun call(body: String): String = client.chat(
             cfg,
             listOf("system" to system, "user" to body),
-            budgetChars = 160_000
+            budgetChars = 600_000
         ).trim()
 
         return try {
@@ -559,7 +559,7 @@ class AiAssistant(private val client: AiClient = AiClient()) {
         }
 
         // 关键文件再给一遍全文，保证答案能落到具体实现
-        val detail = runCatching { ProjectContext.pack(root, ask, budget = 26_000) }.getOrNull()
+        val detail = runCatching { ProjectContext.pack(root, ask, budget = 80_000) }.getOrNull()
         onStage("汇总 ${set.coveredFiles} 个文件，生成回答…")
 
         val messages = mutableListOf<Pair<String, String>>()

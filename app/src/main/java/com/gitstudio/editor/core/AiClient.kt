@@ -38,7 +38,7 @@ class AiClient {
     fun chat(
         cfg: AiConfig,
         messages: List<Pair<String, String>>,
-        budgetChars: Int = 120_000
+        budgetChars: Int = 600_000
     ): String {
         if (cfg.key.isBlank()) throw GitException("还没有配置密钥")
         if (cfg.baseUrl.isBlank()) throw GitException("还没有填写接口地址")
@@ -89,7 +89,7 @@ class AiClient {
     fun chatStream(
         cfg: AiConfig,
         messages: List<Pair<String, String>>,
-        budgetChars: Int = 150_000,
+        budgetChars: Int = 600_000,
         onDelta: (String) -> Unit
     ): String {
         if (cfg.key.isBlank()) throw GitException("还没有配置密钥")
@@ -166,12 +166,31 @@ class AiClient {
         budgetChars: Int,
         stream: Boolean = false
     ): String {
-        var left = budgetChars.coerceIn(4_000, 260_000)
-        val trimmed = messages.map { (role, content) ->
-            val text = if (content.length <= left) content
-            else content.take(left) + "\n…（上下文超出长度上限，后面已省略）"
-            left = (left - text.length).coerceAtLeast(0)
-            role to text
+        // 上下文「不限制」的实际做法：不再从第一条开始硬裁（那样最先丢掉的恰好是
+        // 用户刚提的需求）。改成从最新一条往前装，超长时只丢最早的历史，
+        // 最近一轮永远完整保留。
+        val hardCap = budgetChars.coerceIn(8_000, 900_000)
+        val kept = ArrayList<Pair<String, String>>(messages.size)
+        var used = 0
+        var dropped = 0
+        var index = messages.lastIndex
+        while (index >= 0) {
+            val (role, content) = messages[index]
+            val newest = kept.isEmpty()
+            val remain = hardCap - used
+            if (!newest && remain <= 240) {
+                dropped = index + 1
+                break
+            }
+            val text = if (newest || content.length <= remain) content
+            else content.take(remain) + "\n…（这条较早的消息被截短，最新的内容完整保留）"
+            kept.add(role to text)
+            used += text.length
+            index--
+        }
+        val trimmed = kept.asReversed().toMutableList()
+        if (dropped > 0) {
+            trimmed.add(0, "system" to "（更早的 $dropped 条对话已省略，本次请求仍需基于最新需求回答）")
         }
         return JSONObject().apply {
             put("model", cfg.model.ifBlank { "gpt-4o-mini" })
