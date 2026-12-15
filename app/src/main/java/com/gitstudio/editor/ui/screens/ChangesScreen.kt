@@ -1,5 +1,7 @@
 package com.gitstudio.editor.ui.screens
 
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -137,6 +139,36 @@ fun ChangesScreen(vm: MainViewModel, state: UiState, fontSize: Int) {
                                 Spacer(Modifier.width(6.dp))
                                 Text("提交")
                             }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        // 一条流水线：提交完直接推，远程没有就顺手建
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(palette.primary.copy(alpha = 0.06f))
+                                .clickable(
+                                    enabled = state.changedCount > 0 &&
+                                        message.isNotBlank() && !state.loading
+                                ) { vm.commitAndPush(message, amend) }
+                                .padding(vertical = 9.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Outlined.ArrowUpward,
+                                null,
+                                tint = if (state.changedCount > 0 && message.isNotBlank())
+                                    palette.primaryDeep else palette.textTertiary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                "提交并推送到远程",
+                                fontSize = 12.5.sp,
+                                color = if (state.changedCount > 0 && message.isNotBlank())
+                                    palette.primaryDeep else palette.textTertiary
+                            )
                         }
                     }
                 }

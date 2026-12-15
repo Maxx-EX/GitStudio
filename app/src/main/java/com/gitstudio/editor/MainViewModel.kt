@@ -153,6 +153,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val aiSessionStore = AiSessionStore(app)
     private val ai = AiAssistant()
     private var lastAutoBackupAt = 0L
+    /** 点了「提交并推送」时为 true，提交成功后接着推 */
+    private var pushAfterCommit = false
     private var lastAutoCommitCount = -1
     private var aiJob: Job? = null
 
@@ -267,6 +269,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (!silent) showMessage("已打开 ${File(loaded.path).name}")
                 // 打开仓库时静默对一次远端，状态条直接显示「有更新」而不是等用户去点
                 if (settingsStore.current.remote.url.isNotBlank()) checkRemoteUpdate(silent = true)
+                if (ciTarget() != null) ciRefresh(silent = true)
             }.onFailure { e ->
                 _state.update {
                     it.copy(loading = false, busyLabel = null, error = e.message ?: "打开失败")
@@ -562,6 +565,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** 一次点完：先提交，成功后立刻推送（远程没有就顺手建） */
+    fun commitAndPush(message: String, amend: Boolean) {
+        pushAfterCommit = true
+        commit(message, amend)
+    }
+
     fun commit(message: String, amend: Boolean) {
         val current = _state.value
         if (current.loading) return
@@ -602,13 +611,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val prefix = if (autoStage) "已暂存全部改动并提交 " else "已提交 "
                 showMessage(prefix + sha.take(7))
                 if (settingsStore.current.autoSave) autoSnapshot("提交后自动备份")
-                // 还没有远程仓库但配了 Token：这次提交顺手把仓库建到 GitHub 上
                 val rm = settingsStore.current.remote
-                if (rm.url.isBlank() && rm.token.isNotBlank()) {
+                if (pushAfterCommit) {
+                    pushAfterCommit = false
+                    showMessage(prefix + sha.take(7) + "，正在推送…")
+                    push()
+                } else if (rm.url.isBlank() && rm.token.isNotBlank()) {
+                    // 还没有远程仓库但配了 Token：这次提交顺手把仓库建到 GitHub 上
                     showMessage(prefix + sha.take(7) + "，正在创建远程仓库…")
                     push()
                 }
             }.onFailure { e ->
+                pushAfterCommit = false
                 // 提交失败时草稿原样留着，别让人重写一遍
                 _state.update {
                     it.copy(
