@@ -277,6 +277,30 @@ fun RepoScreen(
             }
         }
 
+        item {
+            val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+            val workspace = vm.workspacePath()
+            SectionCard(title = "工作区", subtitle = "文件管理器里就是这个目录") {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        workspace.ifBlank { "读取中…" },
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                        color = palette.textSecondary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = {
+                            clipboard.setText(androidx.compose.ui.text.AnnotatedString(workspace))
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text("复制路径", fontSize = 11.sp, color = palette.primaryDeep)
+                    }
+                }
+            }
+        }
+
         item { Spacer(Modifier.height(24.dp)) }
     }
 

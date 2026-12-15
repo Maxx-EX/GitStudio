@@ -195,22 +195,50 @@ private fun FileBrowser(vm: MainViewModel, state: UiState) {
 
     if (showNew) {
         var name by remember { mutableStateOf("") }
+        var isFolder by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { showNew = false },
-            title = { Text("新建文件") },
+            title = { Text(if (isFolder) "新建文件夹" else "新建文件") },
             text = {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("相对路径，例如 src/main.kt") },
-                    singleLine = true
-                )
+                Column {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(false to "文件", true to "文件夹").forEach { (folder, label) ->
+                            val active = folder == isFolder
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .background(
+                                        if (active) GitTheme.palette.primarySoft else GitTheme.palette.surfaceSunken,
+                                        RoundedCornerShape(10.dp)
+                                    )
+                                    .clickable { isFolder = folder }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    label,
+                                    fontSize = 12.sp,
+                                    color = if (active) GitTheme.palette.primaryDeep else GitTheme.palette.textSecondary
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = {
+                            Text(if (isFolder) "相对路径，例如 src/ui/pages" else "相对路径，例如 src/main.kt")
+                        },
+                        singleLine = true
+                    )
+                }
             },
             confirmButton = {
                 TextButton(onClick = {
                     val path = name.trim()
                     if (path.isNotEmpty()) {
-                        vm.saveNewFile(path)
+                        if (isFolder) vm.createFolder(path) else vm.saveNewFile(path)
                         showNew = false
                     }
                 }) { Text("创建") }

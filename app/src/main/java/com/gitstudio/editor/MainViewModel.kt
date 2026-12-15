@@ -810,7 +810,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (repo().isEmpty()) return
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching { engine.writeFile(repo(), clean, "") }
+                runCatching {
+                    val target = File(repo(), clean)
+                    target.parentFile?.mkdirs()
+                    if (!target.exists()) target.writeText("")
+                    runCatching { engine.writeFile(repo(), clean, "") }
+                    clean
+                }
             }
             result.onSuccess {
                 showMessage("已创建 $clean")
@@ -821,6 +827,33 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    /** 新建目录。git 不跟踪空目录，所以顺手放一个 .gitkeep，让它真的出现在文件和更改里 */
+    fun createFolder(path: String) {
+        val clean = path.trim().trimStart('/').trimEnd('/')
+        if (clean.isEmpty() || repo().isEmpty()) return
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = File(repo(), clean)
+                    if (!dir.exists() && !dir.mkdirs()) throw IllegalStateException("创建目录失败")
+                    if (dir.isFile) throw IllegalStateException("同名文件已存在")
+                    val keep = File(dir, ".gitkeep")
+                    if (!keep.exists()) keep.writeText("")
+                    clean
+                }
+            }
+            result.onSuccess {
+                showMessage("已创建目录 $clean")
+                refresh()
+            }.onFailure { e ->
+                _state.update { it.copy(error = e.message ?: "创建目录失败") }
+            }
+        }
+    }
+
+    /** 工作区根目录，界面上给用户看，方便去文件管理器里找 */
+    fun workspacePath(): String = runCatching { engine.defaultWorkspace().absolutePath }.getOrDefault("")
 
     fun openFile(path: String) {
         val existing = _state.value.tabs.firstOrNull { it.path == path }
@@ -858,7 +891,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } else {
                 tab.text
             }
-            engine.writeFile(repo(), path, content)
+            val target = File(repo(), path)
+            target.parentFile?.mkdirs()
+            target.writeText(content)
+            runCatching { engine.writeFile(repo(), path, content) }
             _state.update { st ->
                 st.copy(
                     tabs = st.tabs.map {
