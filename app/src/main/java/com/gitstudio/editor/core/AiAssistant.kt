@@ -533,9 +533,10 @@ class AiAssistant(private val client: AiClient = AiClient()) {
         onStage("共 ${set.totalFiles} 个文件，跳过 ${set.skipped} 个，分 ${set.batches.size} 批全量读取")
 
         val digests = mutableListOf<String>()
+        var failed = 0
         set.batches.forEachIndexed { index, batch ->
             onStage("第 ${index + 1}/${set.batches.size} 批：${batch.fileCount} 个文件")
-            val digest = runCatching {
+            val outcome = runCatching {
                 client.chat(
                     cfg,
                     listOf(
@@ -543,9 +544,18 @@ class AiAssistant(private val client: AiClient = AiClient()) {
                         "user" to batch.text + "\n\n请总结这批文件。"
                     )
                 )
-            }.getOrElse { "（第 ${index + 1} 批读取失败：${it.message}）" }
-            digests += "【第 ${index + 1} 批 · ${batch.fileCount} 个文件】\n${digest.trim()}"
-            onStage("第 ${index + 1} 批读完，已记下摘要")
+            }
+            outcome.onSuccess { digest ->
+                digests += "【第 ${index + 1} 批 · ${batch.fileCount} 个文件】\n${digest.trim().take(1500)}"
+                onStage("第 ${index + 1} 批读完，已记下摘要")
+            }.onFailure { e ->
+                failed++
+                onStage("第 ${index + 1} 批失败：${e.message ?: "未知错误"}")
+            }
+            // 过半批次失败就没必要硬答，直接告诉用户原因
+            if (failed * 2 >= set.batches.size) {
+                throw com.gitstudio.editor.data.GitException("全量读取中断：${failed}/${set.batches.size} 批请求失败。${outcome.exceptionOrNull()?.message ?: ""}")
+            }
         }
 
         // 关键文件再给一遍全文，保证答案能落到具体实现

@@ -852,6 +852,68 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** 删除文件或目录（目录递归删），删完刷新列表；已跟踪文件会自然出现在「更改」里 */
+    fun deletePath(path: String) {
+        val clean = path.trim().trimStart('/')
+        if (clean.isEmpty() || repo().isEmpty()) return
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val target = File(repo(), clean)
+                    if (!target.exists()) throw IllegalStateException("文件不存在")
+                    val removed = if (target.isDirectory) target.deleteRecursively() else target.delete()
+                    if (!removed) throw IllegalStateException("删除失败，可能没有写权限")
+                    runCatching { if (target.isDirectory) engine.stage(repo(), clean) }
+                    clean
+                }
+            }
+            result.onSuccess { removed ->
+                _state.update { st ->
+                    st.copy(
+                        tabs = st.tabs.filterNot { it.path == removed || it.path.startsWith("$removed/") },
+                        activePath = st.activePath?.takeIf { !it.startsWith(removed) },
+                        message = "已删除 $removed"
+                    )
+                }
+                refresh()
+            }.onFailure { e ->
+                _state.update { it.copy(error = e.message ?: "删除失败") }
+            }
+        }
+    }
+
+    /** 重命名/移动文件，目标路径的父目录会自动创建 */
+    fun renamePath(from: String, to: String) {
+        val old = from.trim().trimStart('/')
+        val new = to.trim().trimStart('/').trimEnd('/')
+        if (old.isEmpty() || new.isEmpty() || old == new || repo().isEmpty()) return
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val src = File(repo(), old)
+                    val dst = File(repo(), new)
+                    if (!src.exists()) throw IllegalStateException("源文件不存在")
+                    if (dst.exists()) throw IllegalStateException("目标已存在")
+                    dst.parentFile?.mkdirs()
+                    if (!src.renameTo(dst)) throw IllegalStateException("重命名失败")
+                    new
+                }
+            }
+            result.onSuccess { target ->
+                _state.update { st ->
+                    st.copy(
+                        tabs = st.tabs.map { if (it.path == old) it.copy(path = target) else it },
+                        activePath = if (st.activePath == old) target else st.activePath,
+                        message = "已重命名为 $target"
+                    )
+                }
+                refresh()
+            }.onFailure { e ->
+                _state.update { it.copy(error = e.message ?: "重命名失败") }
+            }
+        }
+    }
+
     /** 工作区根目录，界面上给用户看，方便去文件管理器里找 */
     fun workspacePath(): String = runCatching { engine.defaultWorkspace().absolutePath }.getOrDefault("")
 

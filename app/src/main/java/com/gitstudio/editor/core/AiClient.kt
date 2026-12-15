@@ -24,12 +24,16 @@ class AiClient {
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(120, TimeUnit.SECONDS)
+        .readTimeout(180, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
 
-    private class HttpError(val code: Int, val body: String) : Exception("HTTP $code")
+    private class HttpError(
+        val code: Int,
+        val body: String,
+        val retryAfterMs: Long = 0L
+    ) : Exception("HTTP $code")
 
     fun chat(
         cfg: AiConfig,
@@ -45,8 +49,16 @@ class AiClient {
         val payload = buildPayload(cfg, messages, budgetChars)
 
         var last: Exception? = null
-        for (attempt in 0..2) {
-            if (attempt > 0) runCatching { Thread.sleep(600L * attempt) }
+        val maxAttempts = 4
+        for (attempt in 0 until maxAttempts) {
+            if (attempt > 0) {
+                val wait = if (last is HttpError && last.retryAfterMs > 0) {
+                    last.retryAfterMs
+                } else {
+                    700L * (1L shl (attempt - 1))
+                }
+                runCatching { Thread.sleep(wait.coerceAtMost(15_000L)) }
+            }
             try {
                 return requestOnce(endpoint, cfg, payload)
             } catch (e: HttpError) {
@@ -54,8 +66,12 @@ class AiClient {
                 if (e.code !in retryableCodes) throw GitException(friendly(e.code, e.body))
             } catch (e: IOException) {
                 last = e
-                val timeout = e is java.net.SocketTimeoutException
-                if (timeout && attempt == 2) throw GitException("请求超时，检查网络，或换一个响应更快的模型")
+                if (attempt == maxAttempts - 1) {
+                    val reason = if (e is java.net.SocketTimeoutException)
+                        "请求超时（已重试 $maxAttempts 次），检查网络，或换一个响应更快的模型"
+                    else "网络异常（已重试 $maxAttempts 次）：${e.message ?: "连接失败"}"
+                    throw GitException(reason)
+                }
             }
         }
         val reason = last?.message ?: "未知错误"
@@ -179,7 +195,15 @@ class AiClient {
 
         http.newCall(request).execute().use { response ->
             val body = response.body?.string().orEmpty()
-            if (!response.isSuccessful) throw HttpError(response.code, body)
+            if (!response.isSuccessful) {
+                // 服务端给了 Retry-After 就按它的时间来，别硬退避
+                val retryAfter = response.header("Retry-After")
+                    ?.trim()
+                    ?.toLongOrNull()
+                    ?.times(1000L)
+                    ?.coerceAtMost(20_000L)
+                throw HttpError(response.code, body, retryAfter ?: 0L)
+            }
             val content = runCatching {
                 JSONObject(body).getJSONArray("choices")
                     .getJSONObject(0).getJSONObject("message")

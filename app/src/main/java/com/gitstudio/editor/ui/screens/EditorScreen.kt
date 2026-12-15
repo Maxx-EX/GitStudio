@@ -1,7 +1,9 @@
 package com.gitstudio.editor.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -94,11 +96,15 @@ fun EditorScreen(
     EditorPane(vm, state, activeTab.path, activeTab.text, activeTab.dirty, settings)
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun FileBrowser(vm: MainViewModel, state: UiState) {
     val palette = GitTheme.palette
     var query by remember { mutableStateOf("") }
     var showNew by remember { mutableStateOf(false) }
+    var menuTarget by remember { mutableStateOf<String?>(null) }
+    var renameTarget by remember { mutableStateOf<String?>(null) }
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
 
     val files = remember(state.files, query) {
         if (query.isBlank()) state.files
@@ -150,7 +156,10 @@ private fun FileBrowser(vm: MainViewModel, state: UiState) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { vm.openFile(node.path) }
+                        .combinedClickable(
+                            onClick = { vm.openFile(node.path) },
+                            onLongClick = { menuTarget = node.path }
+                        )
                         .padding(horizontal = 10.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -191,6 +200,79 @@ private fun FileBrowser(vm: MainViewModel, state: UiState) {
                 }
             }
         }
+    }
+
+    if (menuTarget != null) {
+        val target = menuTarget ?: ""
+        AlertDialog(
+            onDismissRequest = { menuTarget = null },
+            title = { Text(target.substringAfterLast('/')) },
+            text = {
+                Column {
+                    Text(
+                        target,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                        color = GitTheme.palette.textTertiary
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    listOf("重命名", "删除", "复制路径").forEach { label ->
+                        TextButton(
+                            onClick = {
+                                when (label) {
+                                    "重命名" -> {
+                                        menuTarget = null
+                                        renameTarget = target
+                                    }
+                                    "删除" -> {
+                                        vm.deletePath(target)
+                                        menuTarget = null
+                                    }
+                                    else -> {
+                                        clipboard.setText(AnnotatedString(target))
+                                        menuTarget = null
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                label,
+                                fontSize = 13.sp,
+                                color = if (label == "删除") GitTheme.palette.accent else GitTheme.palette.primaryDeep,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { menuTarget = null }) { Text("关闭") } }
+        )
+    }
+
+    if (renameTarget != null) {
+        var newPath by remember(renameTarget) { mutableStateOf(renameTarget ?: "") }
+        AlertDialog(
+            onDismissRequest = { renameTarget = null },
+            title = { Text("重命名") },
+            text = {
+                OutlinedTextField(
+                    value = newPath,
+                    onValueChange = { newPath = it },
+                    label = { Text("新的相对路径") },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val from = renameTarget
+                    if (from != null) vm.renamePath(from, newPath)
+                    renameTarget = null
+                }) { Text("确定") }
+            },
+            dismissButton = { TextButton(onClick = { renameTarget = null }) { Text("取消") } }
+        )
     }
 
     if (showNew) {
