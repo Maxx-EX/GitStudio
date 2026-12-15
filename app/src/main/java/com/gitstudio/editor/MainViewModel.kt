@@ -84,6 +84,8 @@ data class UiState(
     val aiBusy: Boolean = false,
     /** 当前这一步在做什么，展示给用户看过程 */
     val aiStage: String = "",
+    /** 完整思考/执行步骤，按顺序累积，界面上做步骤条 */
+    val aiStages: List<String> = emptyList(),
     /** 流式输出中的半成品文本；null 表示没在流 */
     val aiStreaming: String? = null,
     /** 改代码前后的行级差异，写回前先给人看 */
@@ -460,13 +462,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
+                    val changes = engine.status(path)
+                    val tracked = engine.files(path)
+                    // 新建但还没 add 的文件不在这份清单里，补进来，否则 AI 刚建的文件看不见
+                    val untracked = changes
+                        .filter { it.isUntracked || it.worktree == '?' }
+                        .mapNotNull { change ->
+                            val f = File(path, change.path)
+                            if (f.isFile) FileNode(change.path, f.name, f.length()) else null
+                        }
                     Loaded(
                         path,
-                        engine.status(path),
+                        changes,
                         engine.log(path, "HEAD", 200),
                         engine.branches(path),
                         engine.currentBranch(path),
-                        engine.files(path),
+                        (tracked + untracked).distinctBy { it.path }.sortedBy { it.path },
                         engine.commitCount(path),
                         engine.headSha(path)
                     )
@@ -1289,10 +1300,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 ok to fail
             }
+            val touched = ops.take(6).joinToString("、") { it.path.substringAfterLast('/') }
             _state.update {
                 it.copy(
                     aiOpsBusy = false,
+                    aiOps = if (done.second == 0) emptyList() else it.aiOps,
                     aiOpLog = it.aiOpLog + "⑤ 完成：成功 ${done.first} 个，失败 ${done.second} 个",
+                    aiMessages = it.aiMessages + AiBubble(
+                        "assistant",
+                        if (done.second == 0)
+                            "已写入 ${done.first} 个文件：$touched。\n改动都在工作区里，去「更改」页可以逐个看差异、再提交。"
+                        else "有 ${done.second} 个文件没写成，看上面的执行日志。",
+                        "写入"
+                    ),
                     message = if (done.second == 0) "已应用 ${done.first} 个文件改动，去「更改」页检查" else "有 ${done.second} 个文件写入失败"
                 )
             }
@@ -1315,6 +1335,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _state.update {
                 it.copy(
                     aiBusy = true,
+                    aiStages = emptyList(),
+                    aiOps = emptyList(),
+                    aiOpLog = emptyList(),
+                    aiOpSummary = "",
                     aiMessages = it.aiMessages + AiBubble("user", action.title, action.title)
                 )
             }
@@ -1355,7 +1379,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             ai.readme(cfg, snapshot.repoName.ifBlank { "my-project" }, files)
                         }
                         AiAction.PROJECT -> {
-                            ai.project(cfg, buildProjectBrief(snapshot))
+                            val root = File(snapshot.repoPath)
+                            val pack = com.gitstudio.editor.core.ProjectContext.pack(
+                                root,
+                                "项目结构、模块职责、问题",
+                                budget = 52_000
+                            )
+                            _state.update {
+                                it.copy(
+                                    aiStages = listOf(
+                                        "扫描仓库文件…",
+                                        "已读入 ${pack.fileCount} 个文件 / ${pack.chars} 字符"
+                                    )
+                                )
+                            }
+                            ai.project(
+                                cfg,
+                                buildProjectBrief(snapshot) + "\n\n仓库内容：\n" + pack.text
+                            )
                         }
                         AiAction.REFACTOR -> "「改项目」走文件级计划流程，从助手页的「改项目」进入。"
                         AiAction.WORKSPACE -> {
@@ -1416,22 +1457,45 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 it.copy(
                     aiBusy = true,
                     aiLastPrompt = text,
+                    aiStages = emptyList(),
+                    aiOps = emptyList(),
+                    aiOpLog = emptyList(),
+                    aiOpSummary = "",
                     aiMessages = it.aiMessages + AiBubble("user", text)
                 )
+            }
+            val stageSink: (String) -> Unit = { stage ->
+                _state.update {
+                    it.copy(
+                        aiStage = stage,
+                        aiStages = (it.aiStages + stage).distinct()
+                    )
+                }
             }
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val cfg = settingsStore.current.ai
                     if (settingsStore.current.aiReadProject && _state.value.hasRepo) {
-                        ai.agent(cfg, File(_state.value.repoPath), text, history)
+                        ai.agent(cfg, File(_state.value.repoPath), text, history, stageSink)
                     } else {
+                        stageSink("未开启「读项目」，只按当前上下文回答")
                         ai.chat(cfg, history, text)
                     }
                 }
             }
             result.onSuccess { reply ->
+                val ops = com.gitstudio.editor.core.PatchParser.parse(reply)
                 _state.update {
-                    it.copy(aiBusy = false, aiMessages = it.aiMessages + AiBubble("assistant", reply))
+                    it.copy(
+                        aiBusy = false,
+                        aiStage = "",
+                        aiMessages = it.aiMessages + AiBubble("assistant", reply),
+                        aiOps = if (ops.isNotEmpty()) ops else it.aiOps,
+                        aiOpSummary = if (ops.isNotEmpty())
+                            "模型给出 ${ops.size} 个文件操作，确认后一次写入" else it.aiOpSummary,
+                        aiStages = if (ops.isNotEmpty())
+                            it.aiStages + "解析到 ${ops.size} 个文件操作" else it.aiStages
+                    )
                 }
                 persistSessions()
             }.onFailure { e ->

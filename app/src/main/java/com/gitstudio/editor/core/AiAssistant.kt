@@ -192,14 +192,24 @@ class AiAssistant(private val client: AiClient = AiClient()) {
             messages += (if (bubble.role == "user") "user" else "assistant") to clip(bubble.text, 1500)
         }
 
-        if (root != null) onStage("扫描仓库结构…")
-        val seed = if (root != null) ProjectContext.seed(root) else ""
+        // 先把仓库正文打包进上下文，模型哪怕不主动 READ 也能真正看到代码
+        var packNote = ""
+        val seed = if (root != null) {
+            onStage("扫描仓库文件…")
+            val pack = ProjectContext.pack(root, ask, budget = 52_000)
+            packNote = "已读入 ${pack.fileCount} 个文件 / ${pack.chars} 字符" +
+                if (pack.truncated) "（超出预算部分已截断）" else ""
+            onStage(packNote)
+            pack.text
+        } else ""
         messages += "user" to buildString {
             appendLine(ask)
             if (seed.isNotBlank()) {
                 appendLine()
-                appendLine("当前仓库初始视野：")
+                appendLine("仓库内容（文件树 + 已读入的文件正文）：")
                 appendLine(seed)
+                appendLine()
+                appendLine("以上内容已经读到，不要再用 READ 重复申请这些文件。")
             }
         }
 
@@ -483,7 +493,14 @@ class AiAssistant(private val client: AiClient = AiClient()) {
 4. 拿到内容后再回答，回答里引用具体位置，写成 路径:行号 或 路径（函数名）。
 5. 没看到的东西不要猜，找不到就直说没找到。
 6. 最终回答用中文，先结论后依据，涉及改法给出可直接粘贴的代码。
-7. 不要再输出 READ / SEARCH 标签，除非你真的还需要更多内容。"""
+7. 不要再输出 READ / SEARCH 标签，除非你真的还需要更多内容。
+8. 需要新建或改写文件时，用围栏块输出，可以一次给多个文件：
+```file:create 相对路径```
+（文件正文）
+```file:modify 相对路径```
+（完整新正文）
+```file:delete 相对路径```
+路径相对仓库根，新建文件会自动创建所在目录。"""
     }
 
     private fun clip(text: String, limit: Int): String =

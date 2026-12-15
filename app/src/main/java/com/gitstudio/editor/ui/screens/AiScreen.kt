@@ -58,6 +58,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gitstudio.editor.MainViewModel
 import com.gitstudio.editor.UiState
+import com.gitstudio.editor.core.FileOp
+import com.gitstudio.editor.core.OpAction
 import com.gitstudio.editor.data.AiAction
 import com.gitstudio.editor.data.AiBubble
 import com.gitstudio.editor.data.AppSettings
@@ -231,6 +233,20 @@ fun AiScreen(
                     ) ({ vm.aiSend("继续说，接着上面的内容展开") }) else null
                 )
             }
+            if (state.aiStages.isNotEmpty()) {
+                item { ThinkingCard(state.aiStages, state.aiBusy, palette) }
+            }
+            if (state.aiOps.isNotEmpty()) {
+                item {
+                    OpsCard(
+                        ops = state.aiOps,
+                        summary = state.aiOpSummary,
+                        busy = state.aiOpsBusy,
+                        onApply = { vm.applyAiOps() },
+                        onDiscard = { vm.clearAiOps() }
+                    )
+                }
+            }
             if (state.aiPatch.isNotBlank()) {
                 item {
                     PatchCard(
@@ -241,7 +257,7 @@ fun AiScreen(
                     )
                 }
             }
-            if (state.aiBusy) {
+            if (state.aiBusy && state.aiStages.isEmpty()) {
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(
@@ -251,7 +267,7 @@ fun AiScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            "思考中…",
+                            state.aiStage.ifBlank { "思考中…" },
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.textTertiary
                         )
@@ -635,5 +651,172 @@ private fun ActionChip(label: String, onClick: () -> Unit) {
             .border(1.dp, palette.divider, RoundedCornerShape(12.dp))
     ) {
         Text(label, fontSize = 12.sp, color = palette.primaryDeep)
+    }
+}
+
+/** 思考/执行步骤：一步一步列出来，最后一步转圈，前面的打勾 */
+@Composable
+private fun ThinkingCard(
+    stages: List<String>,
+    busy: Boolean,
+    palette: com.gitstudio.editor.ui.theme.GitPalette
+) {
+    var expanded by remember { mutableStateOf(true) }
+    Column(
+        Modifier
+            .fillMaxWidth(0.92f)
+            .clip(RoundedCornerShape(14.dp))
+            .background(palette.surfaceSunken.copy(alpha = 0.65f))
+            .border(1.dp, palette.divider.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable { expanded = !expanded },
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                if (busy) "正在执行" else "执行过程",
+                style = MaterialTheme.typography.labelMedium,
+                color = palette.textSecondary,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                "${stages.size} 步 · ${if (expanded) "收起" else "展开"}",
+                fontSize = 10.sp,
+                color = palette.textTertiary
+            )
+        }
+        if (expanded) {
+            Spacer(Modifier.height(6.dp))
+            stages.forEachIndexed { index, stage ->
+                val isLast = index == stages.lastIndex
+                Row(verticalAlignment = Alignment.Top) {
+                    if (busy && isLast) {
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .padding(top = 3.dp)
+                                .size(11.dp),
+                            strokeWidth = 1.6.dp,
+                            color = palette.primary
+                        )
+                    } else {
+                        Text("✓", fontSize = 11.sp, color = palette.secondary)
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        stage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (busy && isLast) palette.text else palette.textSecondary,
+                        lineHeight = 17.sp
+                    )
+                }
+                if (!isLast) Spacer(Modifier.height(2.dp))
+            }
+        }
+    }
+}
+
+/** 多文件操作卡：一眼看清要新增/修改/删除哪些文件，再一次性写入 */
+@Composable
+private fun OpsCard(
+    ops: List<FileOp>,
+    summary: String,
+    busy: Boolean,
+    onApply: () -> Unit,
+    onDiscard: () -> Unit
+) {
+    val palette = GitTheme.palette
+    var expanded by remember { mutableStateOf(true) }
+    Column(
+        Modifier
+            .fillMaxWidth(0.95f)
+            .clip(RoundedCornerShape(16.dp))
+            .background(palette.secondarySoft.copy(alpha = 0.7f))
+            .border(1.dp, palette.divider.copy(alpha = 0.8f), RoundedCornerShape(16.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "文件操作 · ${ops.size} 个",
+                style = MaterialTheme.typography.titleSmall,
+                color = palette.text,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                if (expanded) "收起" else "展开",
+                fontSize = 10.sp,
+                color = palette.textTertiary,
+                modifier = Modifier.clickable { expanded = !expanded }
+            )
+        }
+        if (summary.isNotBlank()) {
+            Spacer(Modifier.height(2.dp))
+            Text(
+                summary.take(120),
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.textTertiary,
+                lineHeight = 17.sp
+            )
+        }
+        if (expanded) {
+            Spacer(Modifier.height(8.dp))
+            ops.forEach { op ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val tint = when (op.action) {
+                        OpAction.CREATE -> palette.secondary
+                        OpAction.MODIFY -> palette.primary
+                        OpAction.DELETE -> palette.accent
+                    }
+                    Box(
+                        Modifier
+                            .background(tint.copy(alpha = 0.16f), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(op.action.label, fontSize = 9.5.sp, color = tint)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        op.path,
+                        fontSize = 11.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = palette.text,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (op.action != OpAction.DELETE) {
+                        Text("${op.lineCount} 行", fontSize = 10.sp, color = palette.textTertiary)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(
+                onClick = onApply,
+                enabled = !busy,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.background(palette.secondary, RoundedCornerShape(12.dp))
+            ) {
+                if (busy) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(13.dp),
+                        strokeWidth = 1.8.dp,
+                        color = palette.surface
+                    )
+                    Spacer(Modifier.width(6.dp))
+                }
+                Text(if (busy) "写入中…" else "全部写入", color = palette.surface, fontSize = 13.sp)
+            }
+            TextButton(onClick = onDiscard, shape = RoundedCornerShape(12.dp), enabled = !busy) {
+                Text("丢弃", color = palette.textTertiary, fontSize = 13.sp)
+            }
+        }
     }
 }
