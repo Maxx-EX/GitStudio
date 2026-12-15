@@ -123,8 +123,20 @@ class GitEngine(context: Context) {
         return readFile(repo, path)
     }
 
+    /**
+     * 写文件：先走 Kotlin 的 File API（会自动建父目录），失败再退回 native。
+     * 早期只走 native，在 /storage/emulated/0 这种外部存储上会静默失败，
+     * 结果就是「建了模板但文件不存在」，接着提交报 nothing to commit。
+     */
     fun writeFile(repo: String, path: String, content: String) {
-        ensure(NativeGit.writeFile(repo, path, content), "保存失败")
+        val file = File(repo, path)
+        val ok = runCatching {
+            file.parentFile?.mkdirs()
+            file.writeText(content)
+            file.exists()
+        }.getOrDefault(false)
+        if (ok) return
+        ensure(NativeGit.writeFile(repo, path, content), "保存失败：${file.absolutePath}")
     }
 
     fun createBranch(repo: String, name: String, from: String? = null) =
@@ -386,6 +398,9 @@ class GitEngine(context: Context) {
         workspaceRoot = fallback
         return fallback
     }
+
+    /** 外部存储不可写时的备用位置：应用私有目录，任何权限下都能写 */
+    fun fallbackWorkspace(): File = File(appContext.filesDir, "projects").also { it.mkdirs() }
 
     /** 直接读磁盘上的真实文件树：空文件、未跟踪文件都会包含在内 */
     fun treeFiles(repo: String, limit: Int = 6000): List<com.gitstudio.editor.data.FileNode> {

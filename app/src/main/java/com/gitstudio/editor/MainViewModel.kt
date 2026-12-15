@@ -292,7 +292,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun createRepo(request: NewRepoRequest) {
         val safe = request.name.trim().ifBlank { "my-project" }
-        val dir = File(engine.defaultWorkspace(), safe)
+        var dir = File(engine.defaultWorkspace(), safe)
         viewModelScope.launch {
             _state.update {
                 it.copy(
@@ -309,20 +309,38 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     dir.mkdirs()
                     if (!engine.isRepository(dir.absolutePath) && !engine.init(dir.absolutePath)) {
-                        throw GitException("初始化仓库失败：${engine.lastError()}")
+                        // 外部存储建不了 .git（没给所有文件权限）：退到应用私有目录，先能用
+                        val alt = File(engine.fallbackWorkspace(), safe)
+                        alt.mkdirs()
+                        if (!engine.isRepository(alt.absolutePath) && !engine.init(alt.absolutePath)) {
+                            throw GitException("初始化仓库失败：${engine.lastError()}")
+                        }
+                        dir = alt
                     }
                     request.template.files(safe).forEach { (path, content) ->
                         engine.writeFile(dir.absolutePath, path, content)
                     }
-                    engine.status(dir.absolutePath).forEach { engine.stage(dir.absolutePath, it.path) }
+                    // 模板文件没落盘（极端情况下存储不可写）时补一个 README，
+                    // 否则后面 commit 会因为空仓库直接失败，整次创建看起来就像「建不了」
+                    if (engine.status(dir.absolutePath).isEmpty()) {
+                        engine.writeFile(dir.absolutePath, "README.md", "# $safe\n\n新建于 GitStudio。\n")
+                    }
+                    val pending = engine.status(dir.absolutePath)
+                    if (pending.isEmpty()) {
+                        throw GitException("目录写不进去：${dir.absolutePath}。去系统设置里给 GitStudio「所有文件访问权限」后重试")
+                    }
+                    pending.forEach { engine.stage(dir.absolutePath, it.path) }
                     val (author, email) = settingsStore.identity(engine)
-                    engine.commit(
-                        dir.absolutePath,
-                        "chore: 初始化 ${request.template.title} 项目骨架",
-                        author,
-                        email,
-                        false
-                    )
+                    // 初始提交失败不该毁掉整个仓库：本地已经 init 好了，照常打开
+                    runCatching {
+                        engine.commit(
+                            dir.absolutePath,
+                            "chore: 初始化 ${request.template.title} 项目骨架",
+                            author,
+                            email,
+                            false
+                        )
+                    }
                     dir.absolutePath
                 }
             }
@@ -360,7 +378,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         if (!msg.contains("已存在")) throw e
                         val user = githubApi.currentLogin(token)
                         if (user.isBlank()) throw e
-                        "https://github.com/$user/$remoteName.git"
+                        "https://github.com/$user/${githubApi.sanitizeRepoName(remoteName)}.git"
                     }
                     settingsStore.update {
                         it.copy(remote = it.remote.copy(url = url, token = token, branch = branch))

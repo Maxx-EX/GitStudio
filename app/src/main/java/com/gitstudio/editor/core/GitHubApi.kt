@@ -64,6 +64,13 @@ class GitHubApi(private val defaultRepo: String = "Maxx-EX/GitStudio") {
         }.getOrNull()
     }
 
+    /** GitHub 仓库名只认 ASCII 字母数字和 . _ -，别的字符一律换成 - */
+    fun sanitizeRepoName(name: String): String = name.trim()
+        .replace(Regex("[^A-Za-z0-9._-]"), "-")
+        .trim('-', '.', '_')
+        .ifBlank { "gitstudio-project" }
+        .take(90)
+
     /** 这个 Token 属于谁，用来拼 owner/name 地址 */
     fun currentLogin(token: String): String = runCatching {
         val request = Request.Builder()
@@ -81,8 +88,11 @@ class GitHubApi(private val defaultRepo: String = "Maxx-EX/GitStudio") {
 
     /** 在我的账号下建一个空仓库，返回 clone 地址（https） */
     fun createRepo(token: String, name: String, isPrivate: Boolean = true): String {
+        // GitHub 的仓库名只认 ASCII 字母数字和 . _ -，中文/空格/斜杠会让接口 422，
+        // 所以先洗一遍；洗完是空的（比如纯中文）就用固定前缀兜底
+        val safeName = sanitizeRepoName(name)
         val payload = JSONObject()
-            .put("name", name)
+            .put("name", safeName)
             .put("private", isPrivate)
             .put("auto_init", false)
             .put("description", "由 GitStudio 创建")
@@ -96,12 +106,22 @@ class GitHubApi(private val defaultRepo: String = "Maxx-EX/GitStudio") {
             .build()
         http.newCall(request).execute().use { resp ->
             val body = resp.body?.string().orEmpty()
-            if (resp.code == 401) throw GitException("Token 无效，去设置里重新填一下")
-            if (resp.code == 422) throw GitException("这个名字在 GitHub 上已存在：可能是别人的仓库，或你的 Token 没权限访问。换个名字，或直接在设置里填已有仓库地址")
-            if (!resp.isSuccessful) throw GitException("创建仓库失败（HTTP ${resp.code}）")
+            when {
+                resp.code == 401 -> throw GitException("Token 无效，去设置里重新填一下")
+                resp.code == 403 -> throw GitException(
+                    "Token 没有建仓权限（403）：classic token 要勾 repo；" +
+                        "fine-grained token 要给 Administration 的 Read and write"
+                )
+                resp.code == 404 -> throw GitException(
+                    "这个 Token 建不了仓库（404）：fine-grained token 需要 Administration 权限，" +
+                        "或者换成 classic token"
+                )
+                resp.code == 422 -> throw GitException("仓库名 $safeName 在 GitHub 上已存在或不合规：换个名字，或直接在设置里填已有仓库地址")
+                !resp.isSuccessful -> throw GitException("创建仓库失败（HTTP ${resp.code}）：${body.take(160)}")
+            }
             val obj = JSONObject(body)
             return obj.optString("clone_url").ifBlank {
-                "https://github.com/${obj.optJSONObject("owner")?.optString("login")}/$name.git"
+                "https://github.com/${obj.optJSONObject("owner")?.optString("login")}/$safeName.git"
             }
         }
     }
