@@ -352,11 +352,11 @@ fun AppRoot(vm: MainViewModel) {
                 Box(
                     Modifier
                         .statusBarsPadding()
-                        .padding(top = 4.dp, end = 12.dp)
+                        .padding(top = 2.dp, end = 8.dp)
                 ) {
                     Box(
                         Modifier
-                            .size(42.dp)
+                            .size(44.dp)
                             .shadow(8.dp, CircleShape)
                             .clip(CircleShape)
                             .background(
@@ -393,7 +393,7 @@ fun AppRoot(vm: MainViewModel) {
 }
 
 
-private const val CURRENT_VERSION = "0.18.0"
+private const val CURRENT_VERSION = "0.19.0"
 
 /** 更新弹窗：不用系统 AlertDialog，改成和主界面同一套玻璃卡片。 */
 @Composable

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -42,9 +43,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +63,7 @@ import com.gitstudio.editor.data.AiBubble
 import com.gitstudio.editor.data.AppSettings
 import com.gitstudio.editor.ui.components.Pill
 import com.gitstudio.editor.ui.theme.GitTheme
+import kotlinx.coroutines.launch
 
 /**
  * AI 助手页：四个固定动作 + 自由对话。
@@ -78,10 +82,24 @@ fun AiScreen(
     val listState = rememberLazyListState()
     var input by remember { mutableStateOf("") }
     val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
 
-    LaunchedEffect(state.aiMessages.size) {
-        if (state.aiMessages.isNotEmpty()) {
-            listState.animateScrollToItem((state.aiMessages.size - 1).coerceAtLeast(0))
+    // 只有本来就贴着底部时才自动跟随，用户往上翻历史不会被打断
+    LaunchedEffect(state.aiMessages.size, state.aiBusy) {
+        val info = listState.layoutInfo
+        val total = info.totalItemsCount
+        if (total == 0) return@LaunchedEffect
+        val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+        if (total - 1 - lastVisible <= 2) {
+            listState.animateScrollToItem(total - 1)
+        }
+    }
+    val atBottom by remember {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            val total = info.totalItemsCount
+            if (total == 0) true
+            else (info.visibleItemsInfo.lastOrNull()?.index ?: 0) >= total - 1
         }
     }
 
@@ -197,13 +215,20 @@ fun AiScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             if (state.aiMessages.isEmpty()) {
-                item { AiEmptyState(palette) }
+                item {
+                    AiEmptyState(palette) { suggestion ->
+                        input = suggestion
+                    }
+                }
             }
             items(state.aiMessages) { bubble ->
                 AiBubbleRow(
                     bubble = bubble,
                     onCopy = { clipboard.setText(AnnotatedString(bubble.text)) },
-                    onRetry = if (bubble.text.startsWith("这次没接通")) ({ vm.aiRetry() }) else null
+                    onRetry = if (bubble.text.startsWith("这次没接通")) ({ vm.aiRetry() }) else null,
+                    onContinue = if (!state.aiBusy && bubble == state.aiMessages.lastOrNull() &&
+                        bubble.role != "user" && bubble.text.length < 120
+                    ) ({ vm.aiSend("继续说，接着上面的内容展开") }) else null
                 )
             }
             if (state.aiPatch.isNotBlank()) {
@@ -231,6 +256,22 @@ fun AiScreen(
                             color = palette.textTertiary
                         )
                     }
+                }
+            }
+        }
+
+        // 回到底部
+        if (!atBottom && state.aiMessages.isNotEmpty()) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                TextButton(
+                    onClick = { scope.launch { listState.animateScrollToItem(state.aiMessages.size) } },
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .background(palette.surfaceRaised, RoundedCornerShape(12.dp))
+                        .border(1.dp, palette.divider, RoundedCornerShape(12.dp))
+                ) {
+                    Text("回到底部", fontSize = 11.sp, color = palette.textSecondary)
                 }
             }
         }
@@ -278,7 +319,7 @@ fun AiScreen(
                 placeholder = { Text("问点什么，比如：这段代码为什么这么写") },
                 modifier = Modifier
                     .weight(1f)
-                    .height(52.dp),
+                    .heightIn(min = 52.dp, max = 132.dp),
                 shape = RoundedCornerShape(14.dp),
                 maxLines = 3,
                 colors = OutlinedTextFieldDefaults.colors(
@@ -308,7 +349,8 @@ fun AiScreen(
 }
 
 @Composable
-private fun AiEmptyState(palette: com.gitstudio.editor.ui.theme.GitPalette) {
+private fun AiEmptyState(palette: com.gitstudio.editor.ui.theme.GitPalette, onPick: (String) -> Unit) {
+    val suggestions = listOf("这个项目是做什么的？", "帮我写一条提交信息", "看看有没有潜在问题")
     Column(
         Modifier
             .fillMaxWidth()
@@ -336,11 +378,31 @@ private fun AiEmptyState(palette: com.gitstudio.editor.ui.theme.GitPalette) {
             style = MaterialTheme.typography.bodySmall,
             color = palette.textTertiary
         )
+        Spacer(Modifier.height(16.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            suggestions.forEach { text ->
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(palette.surface)
+                        .border(1.dp, palette.divider, RoundedCornerShape(12.dp))
+                        .clickable { onPick(text) }
+                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                ) {
+                    Text(text, style = MaterialTheme.typography.bodySmall, color = palette.primaryDeep)
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun AiBubbleRow(bubble: AiBubble, onCopy: () -> Unit, onRetry: (() -> Unit)? = null) {
+private fun AiBubbleRow(
+    bubble: AiBubble,
+    onCopy: () -> Unit,
+    onRetry: (() -> Unit)? = null,
+    onContinue: (() -> Unit)? = null
+) {
     val palette = GitTheme.palette
     val isUser = bubble.role == "user"
     val isError = !isUser && (bubble.text.startsWith("这次没接通") || bubble.text.contains("限流"))
@@ -349,6 +411,12 @@ private fun AiBubbleRow(bubble: AiBubble, onCopy: () -> Unit, onRetry: (() -> Un
         isError -> palette.accentSoft
         else -> palette.surface
     }
+    val shape = RoundedCornerShape(
+        topStart = 16.dp,
+        topEnd = 16.dp,
+        bottomStart = if (isUser) 16.dp else 5.dp,
+        bottomEnd = if (isUser) 5.dp else 16.dp
+    )
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
@@ -356,15 +424,7 @@ private fun AiBubbleRow(bubble: AiBubble, onCopy: () -> Unit, onRetry: (() -> Un
         Column(
             modifier = Modifier
                 .fillMaxWidth(0.92f)
-                .background(
-                    fill,
-                    RoundedCornerShape(
-                        topStart = 14.dp,
-                        topEnd = 14.dp,
-                        bottomStart = if (isUser) 14.dp else 4.dp,
-                        bottomEnd = if (isUser) 4.dp else 14.dp
-                    )
-                )
+                .background(fill, shape)
                 .border(
                     1.dp,
                     when {
@@ -372,12 +432,7 @@ private fun AiBubbleRow(bubble: AiBubble, onCopy: () -> Unit, onRetry: (() -> Un
                         isError -> palette.divider
                         else -> palette.divider.copy(alpha = 0.7f)
                     },
-                    RoundedCornerShape(
-                        topStart = 14.dp,
-                        topEnd = 14.dp,
-                        bottomStart = if (isUser) 14.dp else 4.dp,
-                        bottomEnd = if (isUser) 4.dp else 14.dp
-                    )
+                    shape
                 )
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
@@ -385,15 +440,36 @@ private fun AiBubbleRow(bubble: AiBubble, onCopy: () -> Unit, onRetry: (() -> Un
                 Pill(bubble.tag, palette.secondary, palette.secondarySoft)
                 Spacer(Modifier.height(6.dp))
             }
-            Text(
-                bubble.text,
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (isUser) palette.primaryDeep else palette.text,
-                fontFamily = if (bubble.text.contains("```")) FontFamily.Monospace else FontFamily.Default,
-                fontSize = if (bubble.text.contains("```")) 12.sp else 14.sp
-            )
+            if (isUser) {
+                Text(
+                    bubble.text,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.primaryDeep,
+                    fontSize = 14.sp,
+                    lineHeight = 21.sp
+                )
+            } else {
+                MarkdownLite(bubble.text, palette)
+            }
             if (!isUser) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (onContinue != null) {
+                        TextButton(onClick = onContinue, contentPadding = PaddingValues(0.dp)) {
+                            Icon(
+                                Icons.Outlined.AutoAwesome,
+                                null,
+                                tint = palette.primaryDeep,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("接着说", fontSize = 11.sp, color = palette.primaryDeep)
+                        }
+                        Spacer(Modifier.width(10.dp))
+                    }
                     if (onRetry != null) {
                         TextButton(onClick = onRetry, contentPadding = PaddingValues(0.dp)) {
                             Icon(
@@ -419,6 +495,92 @@ private fun AiBubbleRow(bubble: AiBubble, onCopy: () -> Unit, onRetry: (() -> Un
                     }
                 }
             }
+        }
+    }
+}
+
+/** 轻量 Markdown：只认 ``` 代码块，其余按正文排，代码块单独成卡片带复制。 */
+@Composable
+private fun MarkdownLite(text: String, palette: com.gitstudio.editor.ui.theme.GitPalette) {
+    val segments = remember(text) { text.split("```") }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        segments.forEachIndexed { index, raw ->
+            if (index % 2 == 1) {
+                val body = raw.trim('\n')
+                val firstLine = body.lineSequence().firstOrNull().orEmpty()
+                val looksLang = firstLine.isNotBlank() && !firstLine.contains(' ') &&
+                    firstLine.length <= 16 && body.contains('\n')
+                val lang = if (looksLang) firstLine else ""
+                val code = if (looksLang) body.substringAfter('\n', "") else body
+                CodeBlock(lang, code, palette)
+            } else {
+                val plain = raw.trim()
+                if (plain.isNotEmpty()) {
+                    Text(
+                        plain,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.text,
+                        fontSize = 14.sp,
+                        lineHeight = 21.sp
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CodeBlock(lang: String, code: String, palette: com.gitstudio.editor.ui.theme.GitPalette) {
+    val clipboard = LocalClipboardManager.current
+    var copied by remember(code) { mutableStateOf(false) }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(palette.surfaceSunken)
+            .border(1.dp, palette.divider.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                lang.ifBlank { "code" },
+                fontSize = 10.sp,
+                color = palette.textTertiary,
+                fontFamily = FontFamily.Monospace,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(
+                onClick = {
+                    clipboard.setText(AnnotatedString(code))
+                    copied = true
+                },
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+            ) {
+                Text(
+                    if (copied) "已复制" else "复制",
+                    fontSize = 10.sp,
+                    color = if (copied) palette.secondary else palette.textTertiary
+                )
+            }
+        }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = 320.dp)
+                .horizontalScroll(rememberScrollState())
+                .padding(start = 10.dp, end = 10.dp, bottom = 10.dp)
+        ) {
+            Text(
+                code.trim('\n'),
+                fontSize = 12.sp,
+                lineHeight = 18.sp,
+                fontFamily = FontFamily.Monospace,
+                color = palette.text
+            )
         }
     }
 }
