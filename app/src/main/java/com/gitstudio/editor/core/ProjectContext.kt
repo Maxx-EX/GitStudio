@@ -192,6 +192,73 @@ object ProjectContext {
         return if (hits.isEmpty()) "没有找到包含「$kw」的代码" else hits.toString()
     }
 
+    data class Batch(val index: Int, val text: String, val fileCount: Int)
+
+    data class BatchSet(
+        val batches: List<Batch>,
+        val totalFiles: Int,
+        val coveredFiles: Int,
+        val chars: Int,
+        val skipped: Int
+    )
+
+    /**
+     * 把仓库切成若干批，每批不超过 batchChars 字符，用于「全量读完」。
+     * 二进制、超大文件、空文件会被跳过并计数。
+     */
+    fun batches(
+        root: File,
+        batchChars: Int = 34_000,
+        maxBatches: Int = 10,
+        maxFiles: Int = 600
+    ): BatchSet {
+        if (!root.exists()) return BatchSet(emptyList(), 0, 0, 0, 0)
+        val all = files(root)
+        if (all.isEmpty()) return BatchSet(emptyList(), 0, 0, 0, 0)
+
+        val readable = all.mapNotNull { file ->
+            val rel = runCatching { file.relativeTo(root).path }.getOrNull() ?: return@mapNotNull null
+            val ext = rel.substringAfterLast('.', "").lowercase()
+            if (ext in binaryExt) return@mapNotNull null
+            if (file.length() == 0L || file.length() > 300_000) return@mapNotNull null
+            rel to file
+        }.sortedBy { it.first }
+
+        val picked = readable.take(maxFiles)
+        val skipped = all.size - picked.size
+
+        val result = mutableListOf<Batch>()
+        var sb = StringBuilder()
+        var count = 0
+        var covered = 0
+        var chars = 0
+
+        fun flush() {
+            if (sb.isNotEmpty() && result.size < maxBatches) {
+                result += Batch(result.size + 1, sb.toString(), count)
+                chars += sb.length
+            }
+            sb = StringBuilder()
+            count = 0
+        }
+
+        for ((rel, file) in picked) {
+            if (result.size >= maxBatches) break
+            val raw = runCatching { file.readText() }.getOrNull() ?: continue
+            if (raw.isBlank()) continue
+            val lang = runCatching { LanguageRegistry.displayName(rel) }.getOrDefault("")
+            val head = "\n===== 文件：$rel（$lang，${raw.lines().size} 行）=====\n"
+            val body = if (raw.length > 24_000) raw.take(24_000) + "\n…（文件过长，本批只读前 24000 字符）" else raw
+            if (sb.length + head.length + body.length > batchChars && sb.isNotEmpty()) flush()
+            if (result.size >= maxBatches) break
+            sb.append(head).append(body).append("\n")
+            count++
+            covered++
+        }
+        flush()
+        return BatchSet(result, all.size, covered, chars, skipped)
+    }
+
     /**
      * @param root 仓库根目录
      * @param query 用户的问题，用来算相关度；为空则按「关键文件 + 覆盖面」挑

@@ -1476,7 +1476,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching {
                     val cfg = settingsStore.current.ai
                     if (settingsStore.current.aiReadProject && _state.value.hasRepo) {
-                        ai.agent(cfg, File(_state.value.repoPath), text, history, stageSink)
+                        ai.agent(
+                            cfg = cfg,
+                            root = File(_state.value.repoPath),
+                            question = text,
+                            history = history,
+                            onStage = stageSink,
+                            fullRead = settingsStore.current.aiFullRead
+                        )
                     } else {
                         stageSink("未开启「读项目」，只按当前上下文回答")
                         ai.chat(cfg, history, text)

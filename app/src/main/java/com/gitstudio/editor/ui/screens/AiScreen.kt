@@ -168,6 +168,30 @@ fun AiScreen(
                 }
             }
             Spacer(Modifier.width(4.dp))
+            // 全量读开关：分批把整仓代码读完再回答
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (settings.aiFullRead) palette.secondarySoft else palette.surfaceSunken)
+                    .clickable { vm.updateSettings { it.copy(aiFullRead = !it.aiFullRead) } }
+                    .padding(horizontal = 9.dp, vertical = 6.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Outlined.AutoAwesome,
+                        null,
+                        tint = if (settings.aiFullRead) palette.secondary else palette.textTertiary,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        if (settings.aiFullRead) "全量读" else "快速读",
+                        fontSize = 10.5.sp,
+                        color = if (settings.aiFullRead) palette.secondary else palette.textTertiary
+                    )
+                }
+            }
+            Spacer(Modifier.width(4.dp))
             IconButton(onClick = onOpenSessions) {
                 Icon(
                     Icons.Outlined.Forum,

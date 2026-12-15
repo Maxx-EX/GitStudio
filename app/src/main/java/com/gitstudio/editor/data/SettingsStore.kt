@@ -29,7 +29,9 @@ data class AppSettings(
     val remote: RemoteConfig = RemoteConfig(),
     val ai: AiConfig = AiConfig(),
     /** 助手每次问答是否把整个项目正文装进上下文 */
-    val aiReadProject: Boolean = true
+    val aiReadProject: Boolean = true,
+    /** 是否分批把整个仓库读完再回答 */
+    val aiFullRead: Boolean = true
 )
 
 /**
@@ -104,7 +106,8 @@ class SettingsStore(context: Context) {
             email = prefs.getString("email", "") ?: "",
             remote = remote,
             ai = ai,
-            aiReadProject = prefs.getBoolean("aiReadProject", true)
+            aiReadProject = prefs.getBoolean("aiReadProject", true),
+            aiFullRead = prefs.getBoolean("aiFullRead", true)
         )
     }
 
@@ -127,6 +130,7 @@ class SettingsStore(context: Context) {
             .putBoolean("tabletLandscape", next.tabletLandscape)
             .putBoolean("lockPortraitPhone", next.lockPortraitPhone)
             .putBoolean("aiReadProject", next.aiReadProject)
+            .putBoolean("aiFullRead", next.aiFullRead)
             .putString("author", next.author)
             .putString("email", next.email)
             .apply()

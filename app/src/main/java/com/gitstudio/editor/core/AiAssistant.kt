@@ -181,7 +181,8 @@ class AiAssistant(private val client: AiClient = AiClient()) {
         root: File?,
         question: String,
         history: List<AiBubble> = emptyList(),
-        onStage: (String) -> Unit = {}
+        onStage: (String) -> Unit = {},
+        fullRead: Boolean = false
     ): String {
         if (!cfg.ready) return "还没配置密钥。去设置里填接口地址和密钥，我才能真正读代码。"
         val ask = question.ifBlank { "先梳理这个项目的结构、模块职责和三个最该改的地方。" }
@@ -190,6 +191,11 @@ class AiAssistant(private val client: AiClient = AiClient()) {
         messages += "system" to AGENT_SYSTEM
         history.takeLast(6).forEach { bubble ->
             messages += (if (bubble.role == "user") "user" else "assistant") to clip(bubble.text, 1500)
+        }
+
+        // 全量模式：把仓库按批切分，逐批让模型读完并留摘要，最后统一作答
+        if (fullRead && root != null) {
+            return readEverything(cfg, root, ask, history, onStage)
         }
 
         // 先把仓库正文打包进上下文，模型哪怕不主动 READ 也能真正看到代码
@@ -485,6 +491,13 @@ class AiAssistant(private val client: AiClient = AiClient()) {
     }
 
     private companion object {
+        const val READER_SYSTEM = """你是代码阅读器。给定若干文件正文，输出简洁摘要，不要客套。
+规则：
+1. 逐个文件写一行：路径 —— 职责（关键类/函数名）。
+2. 再写「对外接口」：这些文件暴露给别人用的函数、类型、常量。
+3. 再写「可疑点」：明显 bug、硬编码、重复代码，最多 5 条。
+4. 总字数控制在 500 字以内，不要贴大段代码。"""
+
         const val AGENT_SYSTEM = """你是这个仓库的开发者，可以直接读取仓库里的文件。
 规则：
 1. 需要看具体文件时，单独输出一行 `READ: 路径1, 路径2`（一次最多 6 个），不要同时给答案。
@@ -501,6 +514,64 @@ class AiAssistant(private val client: AiClient = AiClient()) {
 （完整新正文）
 ```file:delete 相对路径```
 路径相对仓库根，新建文件会自动创建所在目录。"""
+    }
+
+    /**
+     * 全量读：把仓库切成多批，逐批总结，最后带着摘要 + 关键文件全文回答。
+     * 真正的「把项目代码读完」，而不是只挑相关的看。
+     */
+    private fun readEverything(
+        cfg: AiConfig,
+        root: File,
+        ask: String,
+        history: List<AiBubble>,
+        onStage: (String) -> Unit
+    ): String {
+        onStage("统计仓库文件…")
+        val set = com.gitstudio.editor.core.ProjectContext.batches(root, batchChars = 30_000, maxBatches = 10)
+        if (set.batches.isEmpty()) return "仓库里没找到可读的代码文件（可能只有二进制或空文件）。"
+        onStage("共 ${set.totalFiles} 个文件，跳过 ${set.skipped} 个，分 ${set.batches.size} 批全量读取")
+
+        val digests = mutableListOf<String>()
+        set.batches.forEachIndexed { index, batch ->
+            onStage("第 ${index + 1}/${set.batches.size} 批：${batch.fileCount} 个文件")
+            val digest = runCatching {
+                client.chat(
+                    cfg,
+                    listOf(
+                        "system" to READER_SYSTEM,
+                        "user" to batch.text + "\n\n请总结这批文件。"
+                    )
+                )
+            }.getOrElse { "（第 ${index + 1} 批读取失败：${it.message}）" }
+            digests += "【第 ${index + 1} 批 · ${batch.fileCount} 个文件】\n${digest.trim()}"
+            onStage("第 ${index + 1} 批读完，已记下摘要")
+        }
+
+        // 关键文件再给一遍全文，保证答案能落到具体实现
+        val detail = runCatching { ProjectContext.pack(root, ask, budget = 26_000) }.getOrNull()
+        onStage("汇总 ${set.coveredFiles} 个文件，生成回答…")
+
+        val messages = mutableListOf<Pair<String, String>>()
+        messages += "system" to AGENT_SYSTEM
+        history.takeLast(4).forEach { bubble ->
+            messages += (if (bubble.role == "user") "user" else "assistant") to clip(bubble.text, 1200)
+        }
+        messages += "user" to buildString {
+            appendLine(ask)
+            appendLine()
+            appendLine("我已经把整个仓库读完（共 ${set.totalFiles} 个文件，实际读入 ${set.coveredFiles} 个，约 ${set.chars} 字符）。")
+            appendLine("分批摘要如下：")
+            appendLine(digests.joinToString("\n\n"))
+            if (detail != null && detail.text.isNotBlank()) {
+                appendLine()
+                appendLine("与问题最相关的文件全文：")
+                appendLine(detail.text)
+            }
+            appendLine()
+            appendLine("请基于以上完整内容回答，引用具体文件与函数，不要泛泛而谈。")
+        }
+        return client.chat(cfg, messages).trim()
     }
 
     private fun clip(text: String, limit: Int): String =
