@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Redo
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FormatListNumbered
 import androidx.compose.material.icons.outlined.Save
@@ -562,12 +563,44 @@ private fun EditorPane(
                     modifier = Modifier.size(18.dp)
                 )
             }
+            IconButton(onClick = { vm.undoEdit() }, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    Icons.Outlined.Undo,
+                    "撤销",
+                    tint = palette.textSecondary,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+            IconButton(onClick = { vm.redoEdit() }, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    Icons.Outlined.Redo,
+                    "重做",
+                    tint = palette.textSecondary,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
             IconButton(onClick = { showGoto = true }, modifier = Modifier.size(34.dp)) {
                 Icon(
                     Icons.Outlined.FormatListNumbered,
                     "跳到行",
                     tint = palette.textSecondary,
                     modifier = Modifier.size(17.dp)
+                )
+            }
+            IconButton(onClick = { vm.undoEdit() }, modifier = Modifier.size(34.dp)) {
+                Icon(
+                    Icons.Outlined.Undo,
+                    "撤销",
+                    tint = palette.textSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            IconButton(onClick = { vm.redoEdit() }, modifier = Modifier.size(34.dp)) {
+                Icon(
+                    Icons.Outlined.Redo,
+                    "重做",
+                    tint = palette.textSecondary,
+                    modifier = Modifier.size(18.dp)
                 )
             }
             IconButton(onClick = { showFind = !showFind }, modifier = Modifier.size(34.dp)) {

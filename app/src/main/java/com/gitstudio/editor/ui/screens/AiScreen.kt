@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Send
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -87,6 +89,7 @@ fun AiScreen(
     val listState = rememberLazyListState()
     var input by remember { mutableStateOf("") }
     val clipboard = LocalClipboardManager.current
+    val filePaths = remember(state.files) { state.files.map { it.path } }
     val scope = rememberCoroutineScope()
 
     // 只有本来就贴着底部时才自动跟随，用户往上翻历史不会被打断
@@ -292,7 +295,7 @@ fun AiScreen(
             items(state.aiMessages) { bubble ->
                 AiBubbleRow(
                     bubble = bubble,
-                    filePaths = state.files.map { it.path },
+                    filePaths = filePaths,
                     onOpenFile = onOpenFile,
                     onCopy = { clipboard.setText(AnnotatedString(bubble.text)) },
                     onRetry = if (bubble.text.startsWith("这次没接通")) ({ vm.aiRetry() }) else null,
@@ -308,6 +311,7 @@ fun AiScreen(
                 item {
                     OpsCard(
                         ops = state.aiOps,
+                        previews = state.aiOpPreview,
                         summary = state.aiOpSummary,
                         busy = state.aiOpsBusy,
                         onApply = { vm.applyAiOps() },
@@ -842,6 +846,7 @@ private fun ThinkingCard(
 @Composable
 private fun OpsCard(
     ops: List<FileOp>,
+    previews: List<com.gitstudio.editor.OpPreview>,
     summary: String,
     busy: Boolean,
     onApply: () -> Unit,
@@ -849,6 +854,8 @@ private fun OpsCard(
 ) {
     val palette = GitTheme.palette
     var expanded by remember { mutableStateOf(true) }
+    var showPreview by remember { mutableStateOf(false) }
+    var showConfirm by remember { mutableStateOf(false) }
     Column(
         Modifier
             .fillMaxWidth(0.95f)
@@ -910,16 +917,40 @@ private fun OpsCard(
                         maxLines = 1,
                         modifier = Modifier.weight(1f)
                     )
-                    if (op.action != OpAction.DELETE) {
+                    val pv = previews.firstOrNull { it.path == op.path }
+                    if (pv != null) {
+                        Text(
+                            "+${pv.added} −${pv.removed}",
+                            fontSize = 10.sp,
+                            color = if (pv.removed > 0) palette.warning else palette.secondary
+                        )
+                    } else if (op.action != OpAction.DELETE) {
                         Text("${op.lineCount} 行", fontSize = 10.sp, color = palette.textTertiary)
                     }
                 }
             }
         }
         Spacer(Modifier.height(10.dp))
+        Text(
+            "共 +${previews.sumOf { it.added }} −${previews.sumOf { it.removed }} 行" +
+                if (previews.any { it.isNew }) "，其中 ${previews.count { it.isNew }} 个是新文件" else "",
+            fontSize = 10.5.sp,
+            color = palette.textTertiary
+        )
+        Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(
-                onClick = onApply,
+                onClick = { showPreview = true },
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier
+                    .background(palette.surface, RoundedCornerShape(12.dp))
+                    .border(1.dp, palette.divider, RoundedCornerShape(12.dp))
+            ) {
+                Text("先看改动", fontSize = 12.sp, color = palette.primaryDeep)
+            }
+            TextButton(
+                onClick = { showConfirm = true },
                 enabled = !busy,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.background(palette.secondary, RoundedCornerShape(12.dp))
@@ -932,11 +963,109 @@ private fun OpsCard(
                     )
                     Spacer(Modifier.width(6.dp))
                 }
-                Text(if (busy) "写入中…" else "全部写入", color = palette.surface, fontSize = 13.sp)
+                Text(if (busy) "写入中…" else "确认写入", color = palette.surface, fontSize = 13.sp)
             }
             TextButton(onClick = onDiscard, shape = RoundedCornerShape(12.dp), enabled = !busy) {
                 Text("丢弃", color = palette.textTertiary, fontSize = 13.sp)
             }
+        }
+
+        if (showConfirm) {
+            AlertDialog(
+                onDismissRequest = { showConfirm = false },
+                title = { Text("确认写入 ${ops.size} 个文件？") },
+                text = {
+                    Column {
+                        Text(
+                            "新增 ${ops.count { it.action == OpAction.CREATE }} 个 · " +
+                                "修改 ${ops.count { it.action == OpAction.MODIFY }} 个 · " +
+                                "删除 ${ops.count { it.action == OpAction.DELETE }} 个",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.text
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "合计 +${previews.sumOf { it.added }} −${previews.sumOf { it.removed }} 行，写入后可在「更改」页逐条查看差异。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textTertiary
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        ops.take(8).forEach { op ->
+                            Text(
+                                "· ${op.action.label} ${op.path}",
+                                fontSize = 11.sp,
+                                color = palette.textSecondary,
+                                maxLines = 1
+                            )
+                        }
+                        if (ops.size > 8) {
+                            Text("… 另有 ${ops.size - 8} 个", fontSize = 11.sp, color = palette.textTertiary)
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showConfirm = false
+                        onApply()
+                    }) { Text("写入", color = palette.primaryDeep) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showConfirm = false }) { Text("再看看") }
+                }
+            )
+        }
+
+        if (showPreview) {
+            AlertDialog(
+                onDismissRequest = { showPreview = false },
+                title = { Text("写入前预览") },
+                text = {
+                    Column(
+                        Modifier
+                            .heightIn(max = 420.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        previews.forEach { pv ->
+                            Text(
+                                "${pv.action.label} ${pv.path}  +${pv.added} −${pv.removed}" +
+                                    if (pv.isNew) "（新文件）" else "",
+                                fontSize = 11.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = palette.text
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .background(palette.surfaceSunken, RoundedCornerShape(8.dp))
+                                    .padding(8.dp)
+                            ) {
+                                Column {
+                                    pv.sample.take(40).forEach { (mark, line) ->
+                                        Text(
+                                            "$mark ${line.take(120)}",
+                                            fontSize = 10.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = when (mark) {
+                                                '+' -> palette.secondary
+                                                '-' -> palette.warning
+                                                else -> palette.textTertiary
+                                            }
+                                        )
+                                    }
+                                    if (pv.sample.isEmpty()) {
+                                        Text("（内容为空）", fontSize = 10.sp, color = palette.textTertiary)
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showPreview = false }) { Text("知道了") }
+                }
+            )
         }
     }
 }

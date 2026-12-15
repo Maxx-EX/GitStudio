@@ -60,6 +60,16 @@ data class CodeIssue(
     val message: String
 )
 
+/** 一个待写入文件的预览信息 */
+data class OpPreview(
+    val path: String,
+    val action: com.gitstudio.editor.core.OpAction,
+    val added: Int,
+    val removed: Int,
+    val isNew: Boolean,
+    val sample: List<Pair<Char, String>>
+)
+
 data class UiState(
     val loading: Boolean = false,
     val busyLabel: String? = null,
@@ -97,6 +107,8 @@ data class UiState(
     val aiPatch: String = "",
     val appUpdate: com.gitstudio.editor.core.AppUpdate? = null,
     val aiOps: List<FileOp> = emptyList(),
+    /** 写入前的预览：每个文件会新增/删除多少行，以及差异片段 */
+    val aiOpPreview: List<OpPreview> = emptyList(),
     val aiOpLog: List<String> = emptyList(),
     val aiOpSummary: String = "",
     val aiOpsBusy: Boolean = false,
@@ -145,6 +157,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val settings: StateFlow<AppSettings> = settingsStore.settings
 
     init {
+        warmUpWorkspace()
         viewModelScope.launch {
             _state.update {
                 val stats = snapshotStore.stats()
@@ -977,7 +990,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 工作区根目录，界面上给用户看，方便去文件管理器里找 */
-    fun workspacePath(): String = runCatching { engine.defaultWorkspace().absolutePath }.getOrDefault("")
+    @Volatile
+    private var workspaceDir: String = ""
+
+    fun workspacePath(): String = workspaceDir
+
+    private fun warmUpWorkspace() {
+        viewModelScope.launch(Dispatchers.IO) {
+            workspaceDir = runCatching { engine.defaultWorkspace().absolutePath }.getOrDefault("")
+        }
+    }
 
     fun openFile(path: String) {
         val existing = _state.value.tabs.firstOrNull { it.path == path }
@@ -998,12 +1020,65 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private class EditHistory {
+        val undo = ArrayDeque<String>()
+        val redo = ArrayDeque<String>()
+        var lastPushAt: Long = 0L
+    }
+
+    private val editHistories = mutableMapOf<String, EditHistory>()
+
+    private fun recordHistory(path: String, before: String) {
+        val history = editHistories.getOrPut(path) { EditHistory() }
+        val now = System.currentTimeMillis()
+        // 连续敲字合并成一步，避免每个字符都占一格
+        if (now - history.lastPushAt < 450L && history.undo.isNotEmpty()) return
+        history.undo.addLast(before)
+        while (history.undo.size > 120) history.undo.removeFirst()
+        history.redo.clear()
+        history.lastPushAt = now
+    }
+
     fun updateActiveText(text: String) {
-        val path = _state.value.activePath ?: return
+        val s0 = _state.value
+        val path = s0.activePath ?: return
+        val before = s0.tabs.firstOrNull { it.path == path }?.text ?: return
+        if (before == text) return
+        recordHistory(path, before)
         _state.update { s ->
             s.copy(tabs = s.tabs.map { if (it.path == path) it.copy(text = text) else it })
         }
     }
+
+    fun undoEdit() {
+        val s = _state.value
+        val path = s.activePath ?: return
+        val tab = s.tabs.firstOrNull { it.path == path } ?: return
+        val history = editHistories[path] ?: return
+        val previous = history.undo.removeLastOrNull() ?: return
+        history.redo.addLast(tab.text)
+        history.lastPushAt = 0L
+        _state.update { st ->
+            st.copy(tabs = st.tabs.map { if (it.path == path) it.copy(text = previous) else it })
+        }
+    }
+
+    fun redoEdit() {
+        val s = _state.value
+        val path = s.activePath ?: return
+        val tab = s.tabs.firstOrNull { it.path == path } ?: return
+        val history = editHistories[path] ?: return
+        val next = history.redo.removeLastOrNull() ?: return
+        history.undo.addLast(tab.text)
+        history.lastPushAt = 0L
+        _state.update { st ->
+            st.copy(tabs = st.tabs.map { if (it.path == path) it.copy(text = next) else it })
+        }
+    }
+
+    fun canUndo(): Boolean = editHistories[_state.value.activePath ?: ""]?.undo?.isNotEmpty() == true
+
+    fun canRedo(): Boolean = editHistories[_state.value.activePath ?: ""]?.redo?.isNotEmpty() == true
 
     fun saveActive(silent: Boolean = false): Boolean {
         val s = _state.value
@@ -1429,6 +1504,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             "④ 解析出 ${ops.size} 个文件改动（基于 $files 个文件）"
                     )
                 }
+                if (ops.isNotEmpty()) refreshOpPreview(ops)
                 if (ops.isEmpty()) {
                     _state.update {
                         it.copy(
@@ -1449,6 +1525,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 把计划写进工作区：新增会建目录，删除直接删文件 */
+    /** 计算写入前的预览：读旧文件、算出增删行，供界面确认 */
+    fun refreshOpPreview(ops: List<FileOp> = _state.value.aiOps) {
+        if (ops.isEmpty() || !_state.value.hasRepo) return
+        viewModelScope.launch {
+            val previews = withContext(Dispatchers.IO) {
+                val root = File(_state.value.repoPath)
+                ops.map { op ->
+                    val target = File(root, op.path)
+                    val before = runCatching {
+                        if (target.isFile && target.length() < 400_000) target.readText() else ""
+                    }.getOrDefault("")
+                    val change = com.gitstudio.editor.core.LineDiff.diff(before, op.content)
+                    OpPreview(
+                        path = op.path,
+                        action = op.action,
+                        added = if (op.isDelete) 0 else change.added,
+                        removed = if (op.isDelete) before.lines().size else change.removed,
+                        isNew = before.isBlank(),
+                        sample = change.lines
+                    )
+                }
+            }
+            _state.update { it.copy(aiOpPreview = previews) }
+        }
+    }
+
     fun applyAiOps(ops: List<FileOp> = _state.value.aiOps) {
         val snapshot = _state.value
         if (ops.isEmpty() || !snapshot.hasRepo) return
@@ -1728,6 +1830,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             it.aiStages + "解析到 ${ops.size} 个文件操作" else it.aiStages
                     )
                 }
+                if (ops.isNotEmpty()) refreshOpPreview(ops)
                 persistSessions()
             }.onFailure { e ->
                 val stages = _state.value.aiStages
