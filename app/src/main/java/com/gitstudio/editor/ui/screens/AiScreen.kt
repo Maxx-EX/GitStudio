@@ -53,6 +53,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -78,7 +80,8 @@ fun AiScreen(
     settings: AppSettings,
     onOpenSettings: () -> Unit,
     onOpenSessions: () -> Unit = {},
-    onOpenPatch: () -> Unit = {}
+    onOpenPatch: () -> Unit = {},
+    onOpenFile: (String) -> Unit = {}
 ) {
     val palette = GitTheme.palette
     val listState = rememberLazyListState()
@@ -289,6 +292,8 @@ fun AiScreen(
             items(state.aiMessages) { bubble ->
                 AiBubbleRow(
                     bubble = bubble,
+                    filePaths = state.files.map { it.path },
+                    onOpenFile = onOpenFile,
                     onCopy = { clipboard.setText(AnnotatedString(bubble.text)) },
                     onRetry = if (bubble.text.startsWith("这次没接通")) ({ vm.aiRetry() }) else null,
                     onContinue = if (!state.aiBusy && bubble == state.aiMessages.lastOrNull() &&
@@ -478,6 +483,8 @@ private fun AiEmptyState(palette: com.gitstudio.editor.ui.theme.GitPalette, onPi
 @Composable
 private fun AiBubbleRow(
     bubble: AiBubble,
+    filePaths: List<String> = emptyList(),
+    onOpenFile: (String) -> Unit = {},
     onCopy: () -> Unit,
     onRetry: (() -> Unit)? = null,
     onContinue: (() -> Unit)? = null
@@ -528,7 +535,7 @@ private fun AiBubbleRow(
                     lineHeight = 21.sp
                 )
             } else {
-                MarkdownLite(bubble.text, palette)
+                MarkdownLite(bubble.text, palette, filePaths, onOpenFile)
             }
             if (!isUser) {
                 Row(
@@ -578,9 +585,65 @@ private fun AiBubbleRow(
     }
 }
 
+/**
+ * 正文里的文件路径做成可点链接：点一下直接跳到编辑器打开，
+ * 只把确实存在的文件高亮，避免把普通单词误认成路径。
+ */
+@Composable
+private fun PathAwareText(
+    text: String,
+    palette: com.gitstudio.editor.ui.theme.GitPalette,
+    filePaths: List<String>,
+    onOpenFile: (String) -> Unit
+) {
+    val known = remember(filePaths) { filePaths.toSet() }
+    val annotated = remember(text, known) {
+        buildAnnotatedString {
+            var cursor = 0
+            PATH_REGEX.findAll(text).forEach { m ->
+                val resolved = resolveKnownPath(m.value, known)
+                if (resolved == null) return@forEach
+                append(text.substring(cursor, m.range.first))
+                pushStringAnnotation(tag = "file", annotation = resolved)
+                withStyle(androidx.compose.ui.text.SpanStyle(color = palette.primaryDeep)) { append(m.value) }
+                pop()
+                cursor = m.range.last + 1
+            }
+            append(text.substring(cursor))
+        }
+    }
+    androidx.compose.foundation.text.ClickableText(
+        text = annotated,
+        style = androidx.compose.ui.text.TextStyle(
+            fontSize = 14.sp,
+            lineHeight = 21.sp,
+            color = palette.text
+        )
+    ) { offset ->
+        annotated.getStringAnnotations("file", offset, offset).firstOrNull()?.let {
+            onOpenFile(it.item)
+        }
+    }
+}
+
+private val PATH_REGEX = Regex(
+    """[\w.\-]+(?:/[\w.\-]+)*\.(?:kt|kts|java|c|h|cpp|hpp|py|js|ts|tsx|jsx|xui|md|xml|gradle|json|yml|yaml|txt|sh|rs|go|swift|php|rb|html|css|toml|ini|conf|pro|properties)"""
+)
+
+private fun resolveKnownPath(candidate: String, known: Set<String>): String? {
+    val clean = candidate.trimStart('/')
+    if (clean in known) return clean
+    return known.firstOrNull { it.endsWith("/$clean") }
+}
+
 /** 轻量 Markdown：只认 ``` 代码块，其余按正文排，代码块单独成卡片带复制。 */
 @Composable
-private fun MarkdownLite(text: String, palette: com.gitstudio.editor.ui.theme.GitPalette) {
+private fun MarkdownLite(
+    text: String,
+    palette: com.gitstudio.editor.ui.theme.GitPalette,
+    filePaths: List<String> = emptyList(),
+    onOpenFile: (String) -> Unit = {}
+) {
     val segments = remember(text) { text.split("```") }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         segments.forEachIndexed { index, raw ->
@@ -595,13 +658,7 @@ private fun MarkdownLite(text: String, palette: com.gitstudio.editor.ui.theme.Gi
             } else {
                 val plain = raw.trim()
                 if (plain.isNotEmpty()) {
-                    Text(
-                        plain,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = palette.text,
-                        fontSize = 14.sp,
-                        lineHeight = 21.sp
-                    )
+                    PathAwareText(plain, palette, filePaths, onOpenFile)
                 }
             }
         }

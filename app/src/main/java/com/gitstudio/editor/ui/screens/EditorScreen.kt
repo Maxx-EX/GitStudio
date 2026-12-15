@@ -29,6 +29,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FormatListNumbered
 import androidx.compose.material.icons.outlined.Save
@@ -102,6 +106,7 @@ private fun FileBrowser(vm: MainViewModel, state: UiState) {
     val palette = GitTheme.palette
     var query by remember { mutableStateOf("") }
     var showNew by remember { mutableStateOf(false) }
+    var expanded by remember { mutableStateOf(setOf<String>()) }
     var menuTarget by remember { mutableStateOf<String?>(null) }
     var renameTarget by remember { mutableStateOf<String?>(null) }
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
@@ -110,6 +115,14 @@ private fun FileBrowser(vm: MainViewModel, state: UiState) {
         if (query.isBlank()) state.files
         else state.files.filter { it.path.contains(query, ignoreCase = true) }
     }
+    val rows = remember(files, expanded, query) {
+        if (query.isNotBlank()) {
+            files.map { TreeRow(it.path, it.name, 0, false, it.size) }
+        } else {
+            flattenTree(files, expanded)
+        }
+    }
+    val allDirs = remember(state.files) { collectDirs(state.files.map { it.path }) }
 
     Column(Modifier.fillMaxSize().background(palette.background)) {
         Row(
@@ -149,52 +162,110 @@ private fun FileBrowser(vm: MainViewModel, state: UiState) {
 
         Spacer(Modifier.height(8.dp))
 
+        if (query.isBlank()) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "文件树",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.textTertiary,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    onClick = {
+                        expanded = if (expanded.size >= allDirs.size) emptySet() else allDirs
+                    },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        if (expanded.size >= allDirs.size) "全部收起" else "全部展开",
+                        fontSize = 11.sp,
+                        color = palette.primaryDeep
+                    )
+                }
+            }
+        }
+
         LazyColumn(
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
         ) {
-            items(files, key = { it.path }) { node ->
+            items(rows, key = { it.path }) { row ->
+                val isOpen = row.path in expanded
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .combinedClickable(
-                            onClick = { vm.openFile(node.path) },
-                            onLongClick = { menuTarget = node.path }
+                            onClick = {
+                                if (row.isDir) {
+                                    expanded = if (isOpen) expanded - row.path else expanded + row.path
+                                } else {
+                                    vm.openFile(row.path)
+                                }
+                            },
+                            onLongClick = { menuTarget = row.path }
                         )
-                        .padding(horizontal = 10.dp, vertical = 11.dp),
+                        .padding(
+                            start = 10.dp + (row.depth * 14).dp,
+                            end = 10.dp,
+                            top = if (row.isDir) 9.dp else 11.dp,
+                            bottom = if (row.isDir) 9.dp else 11.dp
+                        ),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        Icons.Outlined.Description,
-                        null,
-                        tint = palette.textTertiary,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    if (row.isDir) {
+                        Icon(
+                            if (isOpen) Icons.Outlined.KeyboardArrowDown else Icons.Outlined.KeyboardArrowRight,
+                            null,
+                            tint = palette.textSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Icon(
+                            Icons.Outlined.Folder,
+                            null,
+                            tint = palette.primary.copy(alpha = 0.75f),
+                            modifier = Modifier.size(17.dp)
+                        )
+                    } else {
+                        Icon(
+                            Icons.Outlined.Description,
+                            null,
+                            tint = palette.textTertiary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
-                            node.name,
+                            row.name,
                             style = MaterialTheme.typography.bodyMedium,
                             color = palette.text,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (node.path.contains('/')) {
+                        if (!row.isDir && row.path.contains('/') && query.isNotBlank()) {
                             Text(
-                                node.path.substringBeforeLast('/'),
+                                row.path.substringBeforeLast('/'),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = palette.textTertiary,
                                 maxLines = 1
                             )
                         }
                     }
-                    Text(
-                        formatSize(node.size),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.textTertiary
-                    )
+                    if (!row.isDir) {
+                        Text(
+                            formatSize(row.size),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textTertiary
+                        )
+                    }
                 }
             }
-            if (files.isEmpty()) {
+            if (rows.isEmpty()) {
                 item {
                     EmptyHint("没有匹配的文件", "换个关键词试试，或新建一个文件")
                 }
@@ -363,9 +434,22 @@ private fun EditorPane(
     var showGoto by remember(path) { mutableStateOf(false) }
     var gotoLine by remember(path) { mutableStateOf("") }
 
-    val matchCount = remember(text, findText) {
-        if (findText.isEmpty()) 0
-        else text.split(findText).size - 1
+    val matches = remember(text, findText) {
+        if (findText.isEmpty()) emptyList()
+        else Regex(Regex.escape(findText)).findAll(text).map { it.range }.toList()
+    }
+    val matchCount = matches.size
+    var matchIndex by remember(path) { mutableStateOf(0) }
+    val lineStep = remember(settings.fontSize) {
+        with(density) { (settings.fontSize + 6).sp.toPx() }
+    }
+
+    fun jumpToMatch(index: Int) {
+        if (matches.isEmpty()) return
+        val i = ((index % matches.size) + matches.size) % matches.size
+        matchIndex = i
+        val line = text.take(matches[i].first).count { it == '\n' }
+        scope.launch { scroll.animateScrollTo((line * lineStep).toInt()) }
     }
 
     // 输入停下来 500ms 后自动做一遍轻量语法检查，只在大文件外跑，避免拖慢输入
@@ -515,9 +599,33 @@ private fun EditorPane(
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.weight(1f)
                     )
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(6.dp))
+                    IconButton(
+                        onClick = { jumpToMatch(matchIndex - 1) },
+                        enabled = matchCount > 0,
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(
+                            Icons.Outlined.KeyboardArrowUp,
+                            "上一处",
+                            tint = if (matchCount > 0) palette.primaryDeep else palette.textTertiary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = { jumpToMatch(matchIndex + 1) },
+                        enabled = matchCount > 0,
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(
+                            Icons.Outlined.KeyboardArrowDown,
+                            "下一处",
+                            tint = if (matchCount > 0) palette.primaryDeep else palette.textTertiary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                     Text(
-                        if (findText.isEmpty()) "" else "$matchCount 处",
+                        if (findText.isEmpty()) "" else "${if (matchCount > 0) matchIndex + 1 else 0}/$matchCount",
                         style = MaterialTheme.typography.bodySmall,
                         color = if (matchCount > 0) palette.primaryDeep else palette.textTertiary
                     )
@@ -533,6 +641,21 @@ private fun EditorPane(
                         modifier = Modifier.weight(1f)
                     )
                     Spacer(Modifier.width(8.dp))
+                    TextButton(
+                        onClick = {
+                            val range = matches.getOrNull(matchIndex)
+                            if (range != null) {
+                                vm.updateActiveText(text.replaceRange(range, replaceText))
+                                jumpToMatch(matchIndex)
+                            }
+                        },
+                        enabled = matchCount > 0,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text("替换此条", fontSize = 12.sp, color = palette.primaryDeep)
+                    }
+                    Spacer(Modifier.width(6.dp))
                     Button(
                         onClick = {
                             if (findText.isNotEmpty()) {
@@ -693,4 +816,47 @@ private fun formatSize(bytes: Long): String = when {
     bytes >= 1024 * 1024 -> "%.1f MB".format(bytes / 1024.0 / 1024.0)
     bytes >= 1024 -> "${bytes / 1024} KB"
     else -> "$bytes B"
+}
+
+private data class TreeRow(
+    val path: String,
+    val name: String,
+    val depth: Int,
+    val isDir: Boolean,
+    val size: Long
+)
+
+/** 收集所有目录路径（含多级父目录） */
+private fun collectDirs(paths: List<String>): Set<String> {
+    val dirs = mutableSetOf<String>()
+    paths.forEach { path ->
+        var parent = path.substringBeforeLast('/', "")
+        while (parent.isNotEmpty()) {
+            dirs += parent
+            parent = parent.substringBeforeLast('/', "")
+        }
+    }
+    return dirs
+}
+
+/** 把扁平的路径清单摊成带层级的可见行，只有展开的目录才往下走 */
+private fun flattenTree(
+    files: List<com.gitstudio.editor.data.FileNode>,
+    expanded: Set<String>
+): List<TreeRow> {
+    val filesByDir = files.groupBy { it.path.substringBeforeLast('/', "") }
+    val dirsByParent = collectDirs(files.map { it.path }).groupBy { it.substringBeforeLast('/', "") }
+    val rows = mutableListOf<TreeRow>()
+
+    fun walk(prefix: String, depth: Int) {
+        dirsByParent[prefix].orEmpty().sorted().forEach { dir ->
+            rows += TreeRow(dir, dir.substringAfterLast('/'), depth, true, 0)
+            if (dir in expanded) walk(dir, depth + 1)
+        }
+        filesByDir[prefix].orEmpty().sortedBy { it.name }.forEach { f ->
+            rows += TreeRow(f.path, f.name, depth, false, f.size)
+        }
+    }
+    walk("", 0)
+    return rows
 }

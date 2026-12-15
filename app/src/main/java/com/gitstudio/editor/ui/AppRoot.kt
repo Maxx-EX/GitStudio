@@ -307,7 +307,12 @@ fun AppRoot(vm: MainViewModel) {
                                         settings = settings,
                                         onOpenSettings = { overlay = "settings" },
                                         onOpenSessions = { overlay = "aiSessions" },
-                                        onOpenPatch = { overlay = "patch" }
+                                        onOpenPatch = { overlay = "patch" },
+                                        onOpenFile = { path ->
+                                            vm.openFile(path)
+                                            tab = "editor"
+                                            overlay = null
+                                        }
                                     )
                                     target == "aiSessions" -> AiSessionsScreen(
                                         vm = vm,
@@ -410,7 +415,7 @@ fun AppRoot(vm: MainViewModel) {
 }
 
 
-private const val CURRENT_VERSION = "0.25.0"
+private const val CURRENT_VERSION = "0.26.0"
 
 /** 更新弹窗：不用系统 AlertDialog，改成和主界面同一套玻璃卡片。 */
 @Composable
