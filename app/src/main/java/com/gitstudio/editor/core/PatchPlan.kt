@@ -30,18 +30,24 @@ object PatchParser {
 
     private val header = Regex("""^```+\s*file\s*:\s*(create|modify|update|delete|new)\s+(.+?)\s*$""", RegexOption.IGNORE_CASE)
 
+    /** 模型写法五花八门：file create、file: create、create path 都认 */
+    private val loose = Regex(
+        """^`{3,}\s*(?:file)?\s*[:：]?\s*(create|new|modify|update|delete|add)\s*[:：]?\s+(\S[^\n]*?)\s*$""",
+        RegexOption.IGNORE_CASE
+    )
+
     fun parse(raw: String): List<FileOp> {
         val ops = mutableListOf<FileOp>()
         val lines = raw.lines()
         var i = 0
         while (i < lines.size) {
-            val m = header.find(lines[i].trim())
+            val m = header.find(lines[i].trim()) ?: loose.find(lines[i].trim())
             if (m == null) {
                 i++
                 continue
             }
             val action = when (m.groupValues[1].lowercase()) {
-                "create", "new" -> OpAction.CREATE
+                "create", "new", "add" -> OpAction.CREATE
                 "delete" -> OpAction.DELETE
                 else -> OpAction.MODIFY
             }
@@ -61,6 +67,19 @@ object PatchParser {
             )
         }
         return ops
+    }
+
+    /**
+     * 模型只给了普通代码块、但在正文里点了文件名时，按现有文件匹配出一个「修改」操作，
+     * 这样即使格式不标准也能落到具体文件上。
+     */
+    fun guessTarget(raw: String, candidates: List<String>): FileOp? {
+        val code = Regex("""```[^\n]*\n([\s\S]*?)```""").find(raw)?.groupValues?.get(1)?.trimEnd() ?: return null
+        if (code.isBlank()) return null
+        val mentioned = candidates
+            .filter { it.isNotBlank() && raw.contains(it) }
+            .maxByOrNull { it.length } ?: return null
+        return FileOp(OpAction.MODIFY, mentioned, code + "\n")
     }
 
     /** 模型忘了用围栏时，至少把「文件：xxx」这种行提示出来，避免界面空白 */

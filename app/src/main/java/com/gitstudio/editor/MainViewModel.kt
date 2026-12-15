@@ -86,6 +86,8 @@ data class UiState(
     val aiStage: String = "",
     /** 完整思考/执行步骤，按顺序累积，界面上做步骤条 */
     val aiStages: List<String> = emptyList(),
+    /** 上次被中断的对话现场 */
+    val aiPending: com.gitstudio.editor.data.AiPending? = null,
     /** 流式输出中的半成品文本；null 表示没在流 */
     val aiStreaming: String? = null,
     /** 改代码前后的行级差异，写回前先给人看 */
@@ -151,6 +153,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     aiSessions = sessions,
                     aiActiveSession = sessions.firstOrNull()?.id.orEmpty(),
                     aiMessages = sessions.firstOrNull()?.messages ?: emptyList(),
+                    aiPending = settingsStore.loadAiPending(),
                     recents = workspaceStore.list(),
                     snapshots = snapshotStore.list(),
                     snapshotBytes = stats.totalBytes,
@@ -463,21 +466,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val changes = engine.status(path)
-                    val tracked = engine.files(path)
-                    // 新建但还没 add 的文件不在这份清单里，补进来，否则 AI 刚建的文件看不见
-                    val untracked = changes
-                        .filter { it.isUntracked || it.worktree == '?' }
-                        .mapNotNull { change ->
-                            val f = File(path, change.path)
-                            if (f.isFile) FileNode(change.path, f.name, f.length()) else null
-                        }
+                    // 直接用磁盘文件树：空文件、未跟踪文件、AI 刚建的文件都能看到
+                    val diskFiles = engine.treeFiles(path).ifEmpty { engine.files(path) }
                     Loaded(
                         path,
                         changes,
                         engine.log(path, "HEAD", 200),
                         engine.branches(path),
                         engine.currentBranch(path),
-                        (tracked + untracked).distinctBy { it.path }.sortedBy { it.path },
+                        diskFiles,
                         engine.commitCount(path),
                         engine.headSha(path)
                     )
@@ -879,6 +876,36 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * 退出或切到后台时调用：把所有有改动的标签页一次性落盘。
+     * 先直接写磁盘，再让 native 侧同步索引，任何一步失败都不会丢内容。
+     */
+    fun saveAllTabs(silent: Boolean = true) {
+        val snapshot = _state.value
+        if (!snapshot.hasRepo) return
+        val dirty = snapshot.tabs.filter { it.text != it.original }
+        if (dirty.isEmpty()) return
+        runCatching {
+            dirty.forEach { tab ->
+                val content = if (settingsStore.current.trimOnSave) {
+                    tab.text.lineSequence().joinToString("\n") { it.trimEnd() }
+                } else tab.text
+                val target = File(snapshot.repoPath, tab.path)
+                target.parentFile?.mkdirs()
+                target.writeText(content)
+                runCatching { engine.writeFile(snapshot.repoPath, tab.path, content) }
+            }
+            _state.update { st ->
+                st.copy(tabs = st.tabs.map { tab ->
+                    dirty.firstOrNull { it.path == tab.path }?.let { tab.copy(original = it.text) } ?: tab
+                })
+            }
+            if (!silent) showMessage("已保存 ${dirty.size} 个文件")
+        }.onFailure { e ->
+            _state.update { it.copy(error = e.message ?: "自动保存失败") }
+        }
+    }
+
     fun closeTab(path: String) {
         _state.update { s ->
             val remaining = s.tabs.filterNot { it.path == path }
@@ -1271,6 +1298,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val root = File(snapshot.repoPath)
                 var ok = 0
                 var fail = 0
+                val buffered = mutableListOf<String>()
+                var sinceFlush = 0
+                fun flushLogs(force: Boolean = false) {
+                    if (buffered.isEmpty()) return
+                    if (!force && sinceFlush < 5) return
+                    val lines = buffered.toList()
+                    buffered.clear()
+                    sinceFlush = 0
+                    _state.update { it.copy(aiOpLog = it.aiOpLog + lines) }
+                }
                 ops.forEach { op ->
                     runCatching {
                         val target = File(root, op.path)
@@ -1280,24 +1317,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             }
                             else -> {
                                 target.parentFile?.mkdirs()
+                                // 先保证磁盘上真的有这个文件（空内容也写），再让 native 侧同步
+                                target.writeText(op.content)
                                 runCatching { engine.writeFile(snapshot.repoPath, op.path, op.content) }
-                                    .onFailure { target.writeText(op.content) }
                             }
                         }
                         ok++
-                        _state.update {
-                            it.copy(
-                                aiOpLog = it.aiOpLog +
-                                    "✓ ${op.action.label} ${op.path}（${op.lineCount} 行）"
-                            )
-                        }
+                        buffered += "✓ ${op.action.label} ${op.path}（${op.lineCount} 行）"
+                        sinceFlush++
+                        flushLogs()
                     }.onFailure { e ->
                         fail++
-                        _state.update {
-                            it.copy(aiOpLog = it.aiOpLog + "✗ ${op.path}：${e.message ?: "写入失败"}")
-                        }
+                        buffered += "✗ ${op.path}：${e.message ?: "写入失败"}"
+                        sinceFlush++
+                        flushLogs()
                     }
                 }
+                flushLogs(force = true)
                 ok to fail
             }
             val touched = ops.take(6).joinToString("、") { it.path.substringAfterLast('/') }
@@ -1447,6 +1483,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun resumeAiPending() {
+        val pending = _state.value.aiPending ?: return
+        discardAiPending()
+        aiSend(pending.prompt)
+    }
+
+    fun discardAiPending() {
+        settingsStore.clearAiPending()
+        _state.update { it.copy(aiPending = null) }
+    }
+
     fun aiSend(input: String) {
         val text = input.trim()
         if (text.isEmpty()) return
@@ -1458,19 +1505,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     aiBusy = true,
                     aiLastPrompt = text,
                     aiStages = emptyList(),
+                    aiPending = null,
                     aiOps = emptyList(),
                     aiOpLog = emptyList(),
                     aiOpSummary = "",
                     aiMessages = it.aiMessages + AiBubble("user", text)
                 )
             }
+            settingsStore.saveAiPending(text, emptyList())
             val stageSink: (String) -> Unit = { stage ->
+                val nextStages = (_state.value.aiStages + stage).distinct()
                 _state.update {
                     it.copy(
                         aiStage = stage,
-                        aiStages = (it.aiStages + stage).distinct()
+                        aiStages = nextStages
                     )
                 }
+                // 每步都落盘，进程被杀也能恢复
+                settingsStore.saveAiPending(text, nextStages)
             }
             val result = withContext(Dispatchers.IO) {
                 runCatching {
@@ -1491,26 +1543,41 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             result.onSuccess { reply ->
-                val ops = com.gitstudio.editor.core.PatchParser.parse(reply)
+                settingsStore.clearAiPending()
+                val parsed = com.gitstudio.editor.core.PatchParser.parse(reply)
+                val guessed = if (parsed.isEmpty()) {
+                    com.gitstudio.editor.core.PatchParser.guessTarget(
+                        reply,
+                        _state.value.files.map { it.path }
+                    )
+                } else null
+                val ops = parsed.ifEmpty { listOfNotNull(guessed) }
                 _state.update {
                     it.copy(
                         aiBusy = false,
                         aiStage = "",
+                        aiPending = null,
                         aiMessages = it.aiMessages + AiBubble("assistant", reply),
                         aiOps = if (ops.isNotEmpty()) ops else it.aiOps,
-                        aiOpSummary = if (ops.isNotEmpty())
-                            "模型给出 ${ops.size} 个文件操作，确认后一次写入" else it.aiOpSummary,
+                        aiOpSummary = when {
+                            parsed.isNotEmpty() -> "模型给出 ${ops.size} 个文件操作，确认后一次写入"
+                            guessed != null -> "回复里点名了 ${guessed.path}，已按代码块准备改写，确认后写入"
+                            else -> it.aiOpSummary
+                        },
                         aiStages = if (ops.isNotEmpty())
                             it.aiStages + "解析到 ${ops.size} 个文件操作" else it.aiStages
                     )
                 }
                 persistSessions()
             }.onFailure { e ->
+                val stages = _state.value.aiStages
+                settingsStore.saveAiPending(text, stages)
                 _state.update {
                     it.copy(
                         aiBusy = false,
+                        aiPending = com.gitstudio.editor.data.AiPending(text, stages),
                         aiMessages = it.aiMessages +
-                            AiBubble("assistant", "这次没接通：${e.message ?: "未知错误"}")
+                            AiBubble("assistant", "这次没接通：${e.message ?: "未知错误"}", "中断")
                     )
                 }
                 persistSessions()

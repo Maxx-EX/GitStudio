@@ -1,6 +1,12 @@
 package com.gitstudio.editor.ui
 
+import android.Manifest
+import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Environment
+import android.provider.Settings
 import android.graphics.Rect
 import android.os.Build
 import android.util.DisplayMetrics
@@ -12,6 +18,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.gitstudio.editor.MainViewModel
 import com.gitstudio.editor.data.DataMigrator
@@ -22,6 +29,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         DataMigrator.run(this)
+        ensureStorageAccess()
         enableEdgeToEdge()
 
         // 判断是不是平板：用窗口最大边界的短边换算成 dp，
@@ -51,6 +59,45 @@ class MainActivity : ComponentActivity() {
             GitStudioTheme(mode = settings.themeMode) {
                 AppRoot(vm)
             }
+        }
+    }
+
+    /**
+     * 仓库要落在 /storage/emulated/0/GitStudio，需要「所有文件访问」权限；
+     * 没授权就先把系统设置页拉起来，用户拒绝也照样能退回应用目录。
+     */
+    private fun ensureStorageAccess() {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                if (!Environment.isExternalStorageManager()) {
+                    val intent = Intent(
+                        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        Uri.parse("package:$packageName")
+                    )
+                    startActivity(intent)
+                }
+            } else {
+                val granted = checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+                    PackageManager.PERMISSION_GRANTED
+                if (!granted) {
+                    requestPermissions(
+                        arrayOf(
+                            Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                            Manifest.permission.READ_EXTERNAL_STORAGE
+                        ),
+                        1001
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // 切后台/退出前把没保存的编辑内容全部落盘，避免被系统回收丢改动
+        runCatching {
+            val vm = ViewModelProvider(this)[MainViewModel::class.java]
+            vm.saveAllTabs(silent = true)
         }
     }
 

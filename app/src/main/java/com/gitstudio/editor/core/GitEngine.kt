@@ -357,9 +357,51 @@ class GitEngine(context: Context) {
         return if (NativeGit.writeRef(repo, "refs/heads/$name", head) >= 0) name else ""
     }
 
+    private var workspaceRoot: File? = null
+
+    /**
+     * 工作区优先级：/storage/emulated/0/GitStudio（文件管理器能直接看到）
+     * → 应用外部目录 → 应用内部目录。逐级探测可写，避免拿到一个写不进去的路径。
+     */
     fun defaultWorkspace(): File {
-        val dir = File(appContext.filesDir, "projects")
-        if (!dir.exists()) dir.mkdirs()
-        return dir
+        workspaceRoot?.let { cached ->
+            if (cached.isDirectory || cached.mkdirs()) return cached
+        }
+        val candidates = buildList {
+            add(File(android.os.Environment.getExternalStorageDirectory(), "GitStudio"))
+            appContext.getExternalFilesDir(null)?.let { add(File(it, "projects")) }
+            add(File(appContext.filesDir, "projects"))
+        }
+        for (dir in candidates) {
+            runCatching {
+                if (!dir.exists()) dir.mkdirs()
+                val probe = File(dir, ".gitstudio-probe")
+                probe.writeText("ok")
+                probe.delete()
+                workspaceRoot = dir
+                return dir
+            }
+        }
+        val fallback = File(appContext.filesDir, "projects").also { it.mkdirs() }
+        workspaceRoot = fallback
+        return fallback
+    }
+
+    /** 直接读磁盘上的真实文件树：空文件、未跟踪文件都会包含在内 */
+    fun treeFiles(repo: String, limit: Int = 6000): List<com.gitstudio.editor.data.FileNode> {
+        val root = File(repo)
+        if (!root.isDirectory) return emptyList()
+        val out = mutableListOf<com.gitstudio.editor.data.FileNode>()
+        runCatching {
+            root.walkTopDown()
+                .onEnter { it.name != ".git" && it.name != "build" && it.name != ".gradle" }
+                .filter { it.isFile }
+                .take(limit)
+                .forEach { f ->
+                    val rel = runCatching { f.relativeTo(root).path }.getOrNull() ?: return@forEach
+                    out += com.gitstudio.editor.data.FileNode(rel, f.name, f.length())
+                }
+        }
+        return out.sortedBy { it.path }
     }
 }

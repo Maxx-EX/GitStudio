@@ -9,6 +9,12 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -343,32 +349,43 @@ fun AppRoot(vm: MainViewModel) {
             }
 
             // 固定设置入口：脱离顶栏布局，直接锚在屏幕右上角，横竖屏/平板都不动
-            AnimatedVisibility(
-                visible = overlay == null,
-                enter = fadeIn(tween(160)),
-                exit = fadeOut(tween(120)),
-                modifier = Modifier.align(Alignment.TopEnd)
-            ) {
+            // 固定设置入口：直接锚在屏幕右上角，不参与顶栏/侧栏任何布局
+            if (overlay == null) {
                 Box(
                     Modifier
+                        .align(Alignment.TopEnd)
                         .statusBarsPadding()
                         .padding(top = 2.dp, end = 8.dp)
                 ) {
+                    val gearInteraction = remember { MutableInteractionSource() }
+                    val gearPressed by gearInteraction.collectIsPressedAsState()
+                    val gearScale by animateFloatAsState(
+                        if (gearPressed) 0.9f else 1f,
+                        tween(110),
+                        label = "gearScale"
+                    )
                     Box(
                         Modifier
                             .size(44.dp)
-                            .shadow(8.dp, CircleShape)
+                            .graphicsLayer {
+                                scaleX = gearScale
+                                scaleY = gearScale
+                            }
+                            .shadow(if (gearPressed) 3.dp else 9.dp, CircleShape)
                             .clip(CircleShape)
                             .background(
                                 Brush.verticalGradient(
                                     listOf(
-                                        Color.White.copy(alpha = 0.92f),
-                                        palette.surfaceRaised.copy(alpha = 0.86f)
+                                        Color.White.copy(alpha = 0.94f),
+                                        palette.surfaceRaised.copy(alpha = 0.88f)
                                     )
                                 )
                             )
-                            .border(1.dp, Color.White.copy(alpha = 0.85f), CircleShape)
-                            .clickable { overlay = "settings" },
+                            .border(1.dp, Color.White.copy(alpha = 0.9f), CircleShape)
+                            .clickable(
+                                interactionSource = gearInteraction,
+                                indication = null
+                            ) { overlay = "settings" },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -393,7 +410,7 @@ fun AppRoot(vm: MainViewModel) {
 }
 
 
-private const val CURRENT_VERSION = "0.21.0"
+private const val CURRENT_VERSION = "0.22.0"
 
 /** 更新弹窗：不用系统 AlertDialog，改成和主界面同一套玻璃卡片。 */
 @Composable
@@ -843,13 +860,59 @@ private fun BusyOverlay(label: String) {
                 Modifier.padding(horizontal = 22.dp, vertical = 18.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                CircularProgressIndicator(
-                    color = palette.primary,
-                    strokeWidth = 2.5.dp,
-                    modifier = Modifier.size(30.dp)
+                // 旋转的渐变光环 + 中心脉冲点
+                val spin = rememberInfiniteTransition(label = "busySpin")
+                val angle by spin.animateFloat(
+                    initialValue = 0f,
+                    targetValue = 360f,
+                    animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing)),
+                    label = "busyAngle"
                 )
+                val pulse by spin.animateFloat(
+                    initialValue = 0.72f,
+                    targetValue = 1f,
+                    animationSpec = infiniteRepeatable(
+                        tween(720, easing = FastOutSlowInEasing),
+                        RepeatMode.Reverse
+                    ),
+                    label = "busyPulse"
+                )
+                Box(contentAlignment = Alignment.Center) {
+                    Box(
+                        Modifier
+                            .size(34.dp)
+                            .graphicsLayer { rotationZ = angle }
+                            .border(
+                                width = 2.5.dp,
+                                brush = Brush.sweepGradient(
+                                    listOf(
+                                        palette.primary.copy(alpha = 0f),
+                                        palette.primary.copy(alpha = 0.15f),
+                                        palette.primary,
+                                        palette.secondary
+                                    )
+                                ),
+                                shape = CircleShape
+                            )
+                    )
+                    Box(
+                        Modifier
+                            .size(8.dp)
+                            .graphicsLayer {
+                                scaleX = pulse
+                                scaleY = pulse
+                            }
+                            .background(palette.primary, CircleShape)
+                    )
+                }
                 Spacer(Modifier.width(14.dp))
-                Text(label, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                Text(
+                    label,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textSecondary,
+                    fontFamily = FontFamily.Monospace,
+                    letterSpacing = 0.4.sp
+                )
             }
         }
     }

@@ -232,6 +232,45 @@ fun AiScreen(
             Spacer(Modifier.height(8.dp))
         }
 
+        // 上次对话被中断：给出可恢复的入口
+        if (state.aiPending != null && !state.aiBusy) {
+            val pending = state.aiPending
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(palette.accentSoft)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                Text("上次对话中断了", style = MaterialTheme.typography.titleSmall, color = palette.text)
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    "「${pending.prompt.take(40)}」走到第 ${pending.stages.size} 步" +
+                        (pending.stages.lastOrNull()?.let { "：$it" } ?: ""),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textSecondary
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(
+                        onClick = { vm.resumeAiPending() },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.background(palette.primary, RoundedCornerShape(10.dp)),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        Text("接着做", color = palette.surface, fontSize = 12.sp)
+                    }
+                    TextButton(
+                        onClick = { vm.discardAiPending() },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text("忽略", color = palette.textTertiary, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+
         LazyColumn(
             state = listState,
             modifier = Modifier

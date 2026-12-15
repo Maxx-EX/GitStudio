@@ -197,19 +197,32 @@ fun EmptyHint(
             visible = shown,
             enter = fadeIn(tween(260)) + scaleIn(tween(260), initialScale = 0.86f)
         ) {
-            Box(
-                Modifier
-                    .size(56.dp)
-                    .background(palette.primarySoft.copy(alpha = 0.55f), CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
+            Box(contentAlignment = Alignment.Center) {
+                // 外圈科技环：两层细描边，做出 HUD 层次
                 Box(
                     Modifier
-                        .size(40.dp)
-                        .background(palette.surface, CircleShape),
+                        .size(94.dp)
+                        .border(1.dp, palette.primary.copy(alpha = 0.09f), CircleShape)
+                )
+                Box(
+                    Modifier
+                        .size(74.dp)
+                        .border(1.dp, palette.primary.copy(alpha = 0.16f), CircleShape)
+                )
+                Box(
+                    Modifier
+                        .size(56.dp)
+                        .background(palette.primarySoft.copy(alpha = 0.55f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(icon, null, tint = palette.primary.copy(alpha = 0.7f), modifier = Modifier.size(19.dp))
+                    Box(
+                        Modifier
+                            .size(40.dp)
+                            .background(palette.surface, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(icon, null, tint = palette.primary.copy(alpha = 0.7f), modifier = Modifier.size(19.dp))
+                    }
                 }
             }
         }

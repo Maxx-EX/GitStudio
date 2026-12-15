@@ -7,7 +7,10 @@ import androidx.security.crypto.MasterKey
 import com.gitstudio.editor.core.GitEngine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import org.json.JSONArray
 import org.json.JSONObject
+
+data class AiPending(val prompt: String, val stages: List<String>)
 
 data class AppSettings(
     val themeMode: String = "LIGHT",
@@ -109,6 +112,29 @@ class SettingsStore(context: Context) {
             aiReadProject = prefs.getBoolean("aiReadProject", true),
             aiFullRead = prefs.getBoolean("aiFullRead", true)
         )
+    }
+
+    /** 中断现场：上次的提问 + 已经走到哪几步，重启后可以接着来 */
+    fun saveAiPending(prompt: String, stages: List<String>) {
+        runCatching {
+            val obj = JSONObject()
+                .put("prompt", prompt)
+                .put("stages", JSONArray(stages))
+            prefs.edit().putString("ai_pending", obj.toString()).apply()
+        }
+    }
+
+    fun loadAiPending(): AiPending? = runCatching {
+        val raw = prefs.getString("ai_pending", null) ?: return null
+        val obj = JSONObject(raw)
+        val stages = mutableListOf<String>()
+        val arr = obj.optJSONArray("stages") ?: JSONArray()
+        for (i in 0 until arr.length()) stages += arr.optString(i)
+        AiPending(obj.optString("prompt"), stages)
+    }.getOrNull()
+
+    fun clearAiPending() {
+        prefs.edit().remove("ai_pending").apply()
     }
 
     fun update(transform: (AppSettings) -> AppSettings) {
