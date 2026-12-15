@@ -60,6 +60,16 @@ data class RemoteConfig(
     val branch: String = "main"
 )
 
+/** 新建仓库请求：可以顺手在 GitHub 上建一个同名远程仓库并推上去 */
+data class NewRepoRequest(
+    val name: String,
+    val template: ProjectTemplate = ProjectTemplate.EMPTY,
+    val createRemote: Boolean = false,
+    val remoteName: String = "",
+    val private: Boolean = true,
+    val token: String = ""
+)
+
 data class SnapshotMeta(
     val id: String,
     val label: String,

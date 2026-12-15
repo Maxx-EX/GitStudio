@@ -204,7 +204,6 @@ fun AppRoot(vm: MainViewModel) {
                     repoName = if (state.hasRepo && !listMode) state.repoName else "GitStudio",
                     branch = state.branch,
                     hasRepo = state.hasRepo,
-                    onSettings = { overlay = "settings" },
                     onStats = { overlay = "stats" },
                     onAi = { overlay = "ai" },
                     onSearch = { overlay = "search" }
@@ -343,6 +342,45 @@ fun AppRoot(vm: MainViewModel) {
                 }
             }
 
+            // 固定设置入口：脱离顶栏布局，直接锚在屏幕右上角，横竖屏/平板都不动
+            AnimatedVisibility(
+                visible = overlay == null,
+                enter = fadeIn(tween(160)),
+                exit = fadeOut(tween(120)),
+                modifier = Modifier.align(Alignment.TopEnd)
+            ) {
+                Box(
+                    Modifier
+                        .statusBarsPadding()
+                        .padding(top = 4.dp, end = 12.dp)
+                ) {
+                    Box(
+                        Modifier
+                            .size(42.dp)
+                            .shadow(8.dp, CircleShape)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color.White.copy(alpha = 0.92f),
+                                        palette.surfaceRaised.copy(alpha = 0.86f)
+                                    )
+                                )
+                            )
+                            .border(1.dp, Color.White.copy(alpha = 0.85f), CircleShape)
+                            .clickable { overlay = "settings" },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Outlined.Settings,
+                            "设置",
+                            tint = palette.primaryDeep,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+
             AnimatedVisibility(
                 visible = state.loading,
                 enter = fadeIn(tween(140)),
@@ -355,7 +393,7 @@ fun AppRoot(vm: MainViewModel) {
 }
 
 
-private const val CURRENT_VERSION = "0.17.1"
+private const val CURRENT_VERSION = "0.18.0"
 
 /** 更新弹窗：不用系统 AlertDialog，改成和主界面同一套玻璃卡片。 */
 @Composable
@@ -651,7 +689,6 @@ private fun MainBar(
     repoName: String,
     branch: String,
     hasRepo: Boolean,
-    onSettings: () -> Unit,
     onStats: () -> Unit,
     onAi: () -> Unit,
     onSearch: () -> Unit
@@ -667,7 +704,7 @@ private fun MainBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                .padding(start = 16.dp, end = 56.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -702,8 +739,6 @@ private fun MainBar(
             BarIcon(Icons.Outlined.AutoAwesome, "助手", enabled = true, tint = palette.primaryDeep, onClick = onAi)
             Spacer(Modifier.width(5.dp))
             BarIcon(Icons.Outlined.Insights, "统计", enabled = hasRepo, tint = palette.textSecondary, onClick = onStats)
-            Spacer(Modifier.width(5.dp))
-            BarIcon(Icons.Outlined.Settings, "设置", enabled = true, tint = palette.textSecondary, onClick = onSettings)
         }
     }
 }

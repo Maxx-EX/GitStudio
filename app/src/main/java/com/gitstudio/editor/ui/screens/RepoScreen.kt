@@ -1,5 +1,6 @@
 package com.gitstudio.editor.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -22,6 +23,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -62,9 +65,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,6 +91,7 @@ import android.widget.Toast
 import com.gitstudio.editor.MainViewModel
 import com.gitstudio.editor.UiState
 import com.gitstudio.editor.data.CommitInfo
+import com.gitstudio.editor.data.NewRepoRequest
 import com.gitstudio.editor.data.ProjectTemplate
 import com.gitstudio.editor.data.RepoSummary
 import com.gitstudio.editor.ui.components.MetricTile
@@ -822,10 +828,11 @@ private fun WelcomeScreen(vm: MainViewModel, state: UiState, onEnterRepo: () -> 
 
     if (showNew) {
         NewRepoDialog(
+            defaultToken = vm.settings.collectAsState().value.remote.token,
             onDismiss = { showNew = false },
-            onConfirm = { name, template ->
+            onConfirm = { request ->
                 showNew = false
-                vm.createRepo(name, template)
+                vm.createRepo(request)
                 onEnterRepo()
             }
         )
@@ -844,16 +851,24 @@ private fun WelcomeScreen(vm: MainViewModel, state: UiState, onEnterRepo: () -> 
 }
 
 @Composable
-fun NewRepoDialog(onDismiss: () -> Unit, onConfirm: (String, ProjectTemplate) -> Unit) {
+fun NewRepoDialog(
+    defaultToken: String = "",
+    onDismiss: () -> Unit,
+    onConfirm: (NewRepoRequest) -> Unit
+) {
     val palette = GitTheme.palette
     var name by remember { mutableStateOf("my-project") }
     var template by remember { mutableStateOf(ProjectTemplate.EMPTY) }
+    var createRemote by remember { mutableStateOf(true) }
+    var remoteName by remember { mutableStateOf("") }
+    var private by remember { mutableStateOf(true) }
+    var token by remember { mutableStateOf(defaultToken) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("新建项目") },
+        title = { Text("新建仓库") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -901,16 +916,77 @@ fun NewRepoDialog(onDismiss: () -> Unit, onConfirm: (String, ProjectTemplate) ->
                         }
                     }
                 }
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(palette.surfaceSunken)
+                        .clickable { createRemote = !createRemote }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("同时创建 GitHub 远程仓库", style = MaterialTheme.typography.bodyMedium, color = palette.text)
+                        Text(
+                            "建好后自动推送首个提交，并记住地址与 Token",
+                            fontSize = 10.sp,
+                            color = palette.textTertiary
+                        )
+                    }
+                    Switch(checked = createRemote, onCheckedChange = { createRemote = it })
+                }
+                AnimatedVisibility(visible = createRemote) {
+                    Column {
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = remoteName,
+                            onValueChange = { remoteName = it },
+                            label = { Text("远程仓库名（留空同名）") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("私有仓库", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                            Switch(checked = private, onCheckedChange = { private = it })
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = token,
+                            onValueChange = { token = it },
+                            label = { Text("GitHub Token（留空用设置里的）") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
                 Text(
-                    "建好后会自动写入模板文件并做一次初始提交，位置在 projects/$name。",
+                    if (createRemote) "本地建在 projects/$name，GitHub 上会新建同名仓库并推送 main 分支。"
+                    else "建好后会自动写入模板文件并做一次初始提交，位置在 projects/$name。",
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.textTertiary
                 )
             }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(name, template) }) { Text("创建") }
+            TextButton(onClick = {
+                onConfirm(
+                    NewRepoRequest(
+                        name = name,
+                        template = template,
+                        createRemote = createRemote,
+                        remoteName = remoteName,
+                        private = private,
+                        token = token
+                    )
+                )
+            }) { Text("创建") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
     )

@@ -21,6 +21,7 @@ import com.gitstudio.editor.data.EditorTab
 import com.gitstudio.editor.data.FileChange
 import com.gitstudio.editor.data.FileNode
 import com.gitstudio.editor.data.GitException
+import com.gitstudio.editor.data.NewRepoRequest
 import com.gitstudio.editor.data.ProjectTemplate
 import com.gitstudio.editor.data.RemoteConfig
 import com.gitstudio.editor.data.DataMigrator
@@ -256,10 +257,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun createRepo(name: String, template: ProjectTemplate = ProjectTemplate.EMPTY) {
-        val safe = name.trim().ifBlank { "my-project" }
+        createRepo(NewRepoRequest(name = name, template = template))
+    }
+
+    /**
+     * 新建仓库。createRemote 时会先在 GitHub 建同名仓库，再把本地首个提交推上去，
+     * 同时把远端地址和 Token 写进设置，后面推送/拉取不用再配一遍。
+     */
+    fun createRepo(request: NewRepoRequest) {
+        val safe = request.name.trim().ifBlank { "my-project" }
         val dir = File(engine.defaultWorkspace(), safe)
         viewModelScope.launch {
-            _state.update { it.copy(loading = true, busyLabel = "正在创建项目…", error = null) }
+            _state.update {
+                it.copy(
+                    loading = true,
+                    busyLabel = if (request.createRemote) "正在创建本地与远程仓库…" else "正在创建项目…",
+                    error = null
+                )
+            }
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     if (dir.exists() && dir.listFiles()?.isNotEmpty() == true && !engine.isRepository(dir.absolutePath)) {
@@ -269,13 +284,45 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     if (!engine.isRepository(dir.absolutePath) && !engine.init(dir.absolutePath)) {
                         throw GitException("初始化仓库失败：${engine.lastError()}")
                     }
-                    template.files(safe).forEach { (path, content) ->
+                    request.template.files(safe).forEach { (path, content) ->
                         engine.writeFile(dir.absolutePath, path, content)
                     }
                     engine.status(dir.absolutePath).forEach { engine.stage(dir.absolutePath, it.path) }
                     val (author, email) = settingsStore.identity(engine)
                     runCatching {
-                        engine.commit(dir.absolutePath, "chore: 初始化 ${template.title} 项目骨架", author, email, false)
+                        engine.commit(
+                            dir.absolutePath,
+                            "chore: 初始化 ${request.template.title} 项目骨架",
+                            author,
+                            email,
+                            false
+                        )
+                    }
+
+                    if (request.createRemote) {
+                        val token = request.token.ifBlank { settingsStore.current.remote.token }
+                        if (token.isBlank()) {
+                            throw GitException("远程仓库需要 GitHub Token：先在设置里填 Token，或在对话框里粘贴")
+                        }
+                        _state.update { it.copy(busyLabel = "正在创建 GitHub 仓库…") }
+                        val remoteName = request.remoteName.trim().ifBlank { safe }
+                        val url = githubApi.createRepo(token, remoteName, request.private)
+                        val branch = engine.currentBranch(dir.absolutePath)
+                        settingsStore.update {
+                            it.copy(
+                                remote = it.remote.copy(
+                                    url = url,
+                                    token = token,
+                                    branch = branch
+                                )
+                            )
+                        }
+                        _state.update { it.copy(busyLabel = "正在推送到远程…") }
+                        engine.push(
+                            dir.absolutePath,
+                            RemoteConfig(url = url, token = token, branch = branch),
+                            branch
+                        )
                     }
                     dir.absolutePath
                 }
@@ -283,7 +330,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             result.onSuccess { path ->
                 _state.update { it.copy(loading = false, busyLabel = null) }
                 openRepo(path)
-                showMessage("已创建 ${File(path).name}（${template.title}）")
+                showMessage(
+                    if (request.createRemote) "本地与远程仓库已创建，首个提交已推送"
+                    else "已创建 ${File(path).name}（${request.template.title}）"
+                )
             }.onFailure { e ->
                 _state.update {
                     it.copy(loading = false, busyLabel = null, error = e.message ?: "创建失败")
