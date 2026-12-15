@@ -608,22 +608,84 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching { engine.push(repo(), remote, current.branch) }
             }
             result.onSuccess { msg ->
-                _state.update {
-                    it.copy(
-                        loading = false,
-                        busyLabel = null,
-                        remoteSha = it.headSha,
-                        remoteCheckedAt = System.currentTimeMillis()
-                    )
-                }
-                showMessage(msg)
+                finishPush(msg)
                 refresh()
             }.onFailure { e ->
-                _state.update {
-                    it.copy(loading = false, busyLabel = null, error = e.message ?: "推送失败")
+                val text = e.message ?: "推送失败"
+                // 远程仓库不存在（404）且手上有 Token：直接建一个再推，不用先去网页上点
+                val missing = text.contains("404") || text.contains("无法访问仓库")
+                val token = remote.token.ifBlank { settingsStore.current.remote.token }
+                if (missing && token.isNotBlank()) {
+                    val created = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val slug = parseRepoSlug(remote.url)
+                                ?: throw GitException("地址里解析不出仓库名：${remote.url}")
+                            _state.update { it.copy(busyLabel = "远程不存在，正在 GitHub 创建 ${slug.second}…") }
+                            val cloneUrl = githubApi.createRepo(token, slug.second, true)
+                            settingsStore.update { st ->
+                                st.copy(remote = st.remote.copy(url = cloneUrl, token = token))
+                            }
+                            _state.update { it.copy(busyLabel = "仓库已创建，正在推送…") }
+                            val msg = engine.push(repo(), remote.copy(url = cloneUrl, token = token), current.branch)
+                            Triple(slug.first, cloneUrl, msg)
+                        }
+                    }
+                    created.onSuccess { (owner, cloneUrl, msg) ->
+                        val note = if (!cloneUrl.contains("/$owner/", ignoreCase = true)) {
+                            "（原地址属于 $owner，已改为你账号下的 ${cloneUrl.substringAfterLast('/').removeSuffix(".git")}）"
+                        } else ""
+                        finishPush("远程仓库不存在，已自动创建并推送$note。$msg")
+                        refresh()
+                    }.onFailure { createError ->
+                        _state.update {
+                            it.copy(
+                                loading = false,
+                                busyLabel = null,
+                                error = "远程仓库不存在，自动创建失败：${createError.message ?: "未知错误"}"
+                            )
+                        }
+                    }
+                } else {
+                    _state.update {
+                        it.copy(
+                            loading = false,
+                            busyLabel = null,
+                            error = when {
+                                text.contains("401") -> "Token 无效（401），去设置里重新填一次"
+                                text.contains("403") -> "没有推送权限（403）：Token 缺少 repo 权限，或这个仓库不属于你"
+                                text.contains("404") -> "远程仓库不存在（404），填 Token 后重试可以自动创建"
+                                else -> text
+                            }
+                        )
+                    }
                 }
             }
         }
+    }
+
+    private fun finishPush(msg: String) {
+        _state.update {
+            it.copy(
+                loading = false,
+                busyLabel = null,
+                remoteSha = it.headSha,
+                remoteCheckedAt = System.currentTimeMillis()
+            )
+        }
+        showMessage(msg)
+    }
+
+    /** 从 https://github.com/owner/repo.git 里取出 owner 和 repo */
+    private fun parseRepoSlug(url: String): Pair<String, String>? {
+        val clean = url.trim().removeSuffix("/")
+        val tail = if (clean.contains("github.com")) {
+            clean.substringAfter("github.com").trimStart('/')
+        } else {
+            clean.substringAfter("://").substringAfter('/', "").ifBlank { clean }
+        }
+        val parts = tail.removeSuffix(".git").split('/').filter { it.isNotBlank() }
+        if (parts.size < 2) return null
+        return parts[0] to parts[1]
     }
 
     fun pull() {

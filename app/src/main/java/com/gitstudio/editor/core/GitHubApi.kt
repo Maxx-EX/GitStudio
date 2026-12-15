@@ -82,7 +82,7 @@ class GitHubApi(private val defaultRepo: String = "Maxx-EX/GitStudio") {
         http.newCall(request).execute().use { resp ->
             val body = resp.body?.string().orEmpty()
             if (resp.code == 401) throw GitException("Token 无效，去设置里重新填一下")
-            if (resp.code == 422) throw GitException("仓库名已被占用，换一个名字")
+            if (resp.code == 422) throw GitException("这个名字在 GitHub 上已存在：可能是别人的仓库，或你的 Token 没权限访问。换个名字，或直接在设置里填已有仓库地址")
             if (!resp.isSuccessful) throw GitException("创建仓库失败（HTTP ${resp.code}）")
             val obj = JSONObject(body)
             return obj.optString("clone_url").ifBlank {
