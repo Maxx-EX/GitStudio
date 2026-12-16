@@ -212,6 +212,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(remoteUrl = url, remoteOwn = true) }
     }
 
+    /** 只认本项目绑定的远程；没有绑定就返回空 url（绝不退到别的项目/全局地址去） */
+    private fun projectRemote(): RemoteConfig {
+        val global = settingsStore.current.remote
+        val own = repoRemoteStore.get(_state.value.repoPath)
+            ?: return global.copy(url = "", branch = global.branch)
+        return global.copy(url = own.first, branch = own.second.ifBlank { global.branch })
+    }
+
     /** 某个项目实际会推向哪个地址 */
     private fun remoteUrlFor(path: String): String =
         repoRemoteStore.get(path)?.first ?: settingsStore.current.remote.url
@@ -939,108 +947,115 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // 远端
     // ------------------------------------------------------------------
 
+    /**
+     * 一键推送：初始化 → 补齐提交 → 本项目没绑远程就建一个并绑定 → 推 → REST 复核。
+     * 每个项目各自绑定，不会串到别人或别的项目上去。
+     */
     fun push() {
-        val current = _state.value
-        val remote = effectiveRemote()
-        val token = remote.token.ifBlank { settingsStore.current.remote.token }
-        if (current.commitCount == 0) {
-            _state.update { it.copy(error = "还没有提交，没有东西可推") }
-            return
-        }
-        // 完全没有远程地址：手上有 Token 就直接在 GitHub 建一个同名仓库再推
-        if (remote.url.isBlank()) {
-            if (token.isBlank()) {
-                _state.update { it.copy(error = "还没有远程地址。去设置里填一个 GitHub Token，提交后会自动建仓库并上传") }
-                return
-            }
-            val localName = File(repo()).name.ifBlank { "gitstudio-project" }
-            viewModelScope.launch {
-                _state.update { it.copy(loading = true, busyLabel = "正在创建远程仓库 $localName…") }
-                val created = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val url = githubApi.createRepo(token, localName, true)
-                        settingsStore.update { st -> st.copy(remote = st.remote.copy(token = token)) }
-                        _state.update { it.copy(busyLabel = "仓库已建好，正在推送…") }
-                        val cfg = RemoteConfig(url = url, token = token, branch = current.branch)
-                        url to engine.push(repo(), cfg, current.branch)
-                    }
-                }
-                created.onSuccess { (url, msg) ->
-                    rememberRemote(url, current.branch)
-                    finishPush("已在 GitHub 创建 ${url.substringAfterLast('/').removeSuffix(".git")} 并推送。$msg")
-                    refresh()
-                }.onFailure { e ->
-                    _state.update {
-                        it.copy(loading = false, busyLabel = null, error = e.message ?: "创建远程仓库失败")
-                    }
-                }
-            }
+        if (_state.value.loading) return
+        val path = repo()
+        if (path.isBlank()) {
+            _state.update { it.copy(error = "还没有打开仓库") }
             return
         }
         viewModelScope.launch {
-            _state.update { it.copy(loading = true, busyLabel = "正在推送…") }
-            termLog("$ git push origin ${current.branch}")
-            termLog("  · 远端 ${remote.url}")
+            _state.update { it.copy(loading = true, busyLabel = "正在准备推送…", error = null) }
+            termLog("$ git push  (一键：初始化 → 提交 → 建仓/绑定 → 推送 → 复核)", 1)
             val result = withContext(Dispatchers.IO) {
-                runCatching { pushWithRetry(repo(), remote, current.branch) { step -> termLog("  · $step") } }
+                runCatching { oneClickPush(path) }
             }
             result.onSuccess { msg ->
+                termLog("✓ $msg")
                 finishPush(msg)
                 refresh()
             }.onFailure { e ->
                 val text = e.message ?: "推送失败"
-                // 远程仓库不存在（404）且手上有 Token：直接建一个再推，不用先去网页上点
-                val missing = text.contains("404") || text.contains("无法访问仓库")
-                val token = remote.token.ifBlank { settingsStore.current.remote.token }
-                if (missing && token.isNotBlank()) {
-                    val created = withContext(Dispatchers.IO) {
-                        runCatching {
-                            val slug = parseRepoSlug(remote.url)
-                                ?: ("" to File(repo()).name.ifBlank { "gitstudio-project" })
-                            _state.update { it.copy(busyLabel = "远程不存在，正在 GitHub 创建 ${slug.second}…") }
-                            val cloneUrl = githubApi.createRepo(token, slug.second, true)
-                            settingsStore.update { st -> st.copy(remote = st.remote.copy(token = token)) }
-                            rememberRemote(cloneUrl, current.branch)
-                            _state.update { it.copy(busyLabel = "仓库已创建，正在推送…") }
-                            val msg = pushWithRetry(repo(), remote.copy(url = cloneUrl, token = token), current.branch)
-                            Triple(slug.first, cloneUrl, msg)
+                termLog("✗ $text", 2)
+                _state.update {
+                    it.copy(
+                        loading = false,
+                        busyLabel = null,
+                        error = when {
+                            text.contains("401") -> "Token 无效（401），去设置里重新填一次"
+                            text.contains("403") -> "Token 没有写权限（403）：classic token 勾 repo；fine-grained 给 Contents 的 Read and write"
+                            text.contains("Token") -> text
+                            else -> text
                         }
-                    }
-                    created.onSuccess { (owner, cloneUrl, msg) ->
-                        val note = if (owner.isNotBlank() && !cloneUrl.contains("/$owner/", ignoreCase = true)) {
-                            "（原地址属于 $owner，已改为你账号下的 ${cloneUrl.substringAfterLast('/').removeSuffix(".git")}）"
-                        } else ""
-                        termLog("✓ 远程仓库不存在，已自动创建并推送", 0)
-                        termLog(msg)
-                        finishPush("远程仓库不存在，已自动创建并推送$note。$msg")
-                        refresh()
-                    }.onFailure { createError ->
-                        termLog("✗ 自动建仓失败：${createError.message ?: "未知错误"}", 2)
-                        _state.update {
-                            it.copy(
-                                loading = false,
-                                busyLabel = null,
-                                error = "远程仓库不存在，自动创建失败：${createError.message ?: "未知错误"}"
-                            )
-                        }
-                    }
-                } else {
-                    termLog("✗ 推送失败：$text", 2)
-                    _state.update {
-                        it.copy(
-                            loading = false,
-                            busyLabel = null,
-                            error = when {
-                                text.contains("401") -> "Token 无效（401），去设置里重新填一次"
-                                text.contains("403") -> "没有推送权限（403）：Token 缺少 repo 权限，或这个仓库不属于你"
-                                text.contains("404") -> "远程仓库不存在（404），填 Token 后重试可以自动创建"
-                                else -> text
-                            }
-                        )
-                    }
+                    )
                 }
+                refresh()
             }
         }
+    }
+
+    /** 真正干活的部分，跑在 IO 线程 */
+    private suspend fun oneClickPush(path: String): String {
+        val branch = _state.value.branch.ifBlank { "main" }
+        val (author, email) = settingsStore.identity(engine)
+
+        // ① 仓库没初始化就先 init（这就是「点了推送没反应」的常见原因）
+        if (!File(path, ".git/HEAD").exists()) {
+            termLog("  · 还没初始化，先 git init")
+            if (!engine.init(path)) throw GitException("git init 失败：${engine.lastError()}")
+            termLog("  · Initialized empty Git repository in $path/.git/")
+        }
+
+        // ② 把改动都提交掉：没提交就没有东西可推
+        val changes = runCatching { engine.status(path) }.getOrDefault(emptyList())
+        val commits = runCatching { engine.commitCount(path) }.getOrDefault(0)
+        if (commits == 0 || changes.isNotEmpty()) {
+            changes.forEach { engine.stage(path, it.path) }
+            if (changes.isNotEmpty() || commits == 0) {
+                val msg = if (commits == 0) "初始化提交" else
+                    "自动提交 " + java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault())
+                        .format(java.util.Date())
+                val sha = runCatching { engine.commit(path, msg, author, email, false) }.getOrElse {
+                    throw GitException("提交失败：${it.message}")
+                }
+                termLog("  · [$branch ${sha.take(7)}] $msg（${changes.size} 个文件）")
+            }
+        }
+
+        // ③ 本项目自己的远程：没绑定就在这个账号下建一个同名仓库（默认 public，任何人可见）
+        val global = settingsStore.current.remote
+        val token = global.token
+        val own = repoRemoteStore.get(path)?.first.orEmpty()
+        var url = own
+
+        if (url.isBlank()) {
+            if (token.isBlank()) throw GitException("还没有 GitHub Token：设置 → 远程 里填一个，之后会自动建仓")
+            val rawName = File(path).name.ifBlank { "gitstudio-project" }
+            val name = githubApi.sanitizeRepoName(rawName)
+            termLog("  · 本项目还没有绑定远程，正在 GitHub 建 $name（public）")
+            _state.update { it.copy(busyLabel = "正在创建 $name …") }
+            val created = runCatching { githubApi.createRepo(token, name, false) }
+            url = created.getOrElse { e ->
+                // 422：已经有同名仓库，直接复用（不覆盖内容）
+                val login = runCatching { githubApi.currentLogin(token) }.getOrNull()
+                if (login.isNullOrBlank()) throw GitException("建仓失败：${e.message}")
+                val guess = "https://github.com/$login/$name.git"
+                val probe = runCatching { githubApi.repoProbe(token, login, name) }.getOrNull()
+                if (probe?.code == 200) {
+                    termLog("  · 已有同名仓库，复用 $guess")
+                    guess
+                } else {
+                    throw GitException("建仓失败：${e.message}")
+                }
+            }
+            rememberRemote(url, branch, path)
+            termLog("  · 已绑定 remote origin -> $url")
+        } else {
+            termLog("  · 本项目绑定：$url")
+        }
+
+        // ④ 推
+        _state.update { it.copy(busyLabel = "正在推送…") }
+        val cfg = RemoteConfig(url = url, token = token, branch = branch)
+        val msg = pushWithRetry(path, cfg, branch) { step -> termLog("  · $step") }
+
+        // ⑤ REST 复核：仓库到底存不存在、是不是私库
+        termLog("  · " + restVerifyRemote(token))
+        return msg
     }
 
     /**
@@ -1166,9 +1181,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * 手机上最常见的就是「拉一下再推一下」，合成一个按钮少点一次。
      */
     fun sync() {
-        val remote = effectiveRemote()
+        val remote = projectRemote()
         if (remote.url.isBlank()) {
             _state.update { it.copy(error = "还没有远程地址：先在设置里配 Token，推送时会自动建仓") }
+            push()
             return
         }
         if (_state.value.loading) return
@@ -1353,6 +1369,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     clearTerminal()
                 } else if (builtin == "diagnose" || builtin == "gs" && argvs.getOrNull(1) == "diagnose") {
                     runDiagnose()
+                } else if (builtin == "push" || builtin == "sync") {
+                    // 裸命令也走一键推送，省得记 git 参数
+                    termLog("→ 一键推送", 1)
+                    push()
                 } else if (builtin == "git" || builtin == "gh") {
                     val cap = StringBuilder()
                     termCapture = cap

@@ -260,6 +260,42 @@ fun AppRoot(vm: MainViewModel) {
                             .fillMaxWidth(),
                         contentAlignment = Alignment.TopCenter
                     ) {
+                    // 全局唯一的设置入口：贴着内容区右上角，手机和平板都一样，不在左上
+                    if (overlay != "settings") {
+                        Box(
+                            Modifier
+                                .align(Alignment.TopEnd)
+                                .statusBarsPadding()
+                                .padding(top = 6.dp, end = 10.dp)
+                                .size(40.dp)
+                                .shadow(
+                                    8.dp,
+                                    CircleShape,
+                                    ambientColor = palette.primary.copy(alpha = 0.16f),
+                                    spotColor = palette.primary.copy(alpha = 0.2f)
+                                )
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            Color.White.copy(alpha = 0.82f),
+                                            palette.primarySoft.copy(alpha = 0.78f)
+                                        )
+                                    )
+                                )
+                                .border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape)
+                                .clickable { overlay = "settings" },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Outlined.Settings,
+                                "设置",
+                                tint = palette.primaryDeep.copy(alpha = 0.9f),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
                         Box(
                             Modifier
                                 .widthIn(max = 1120.dp)
@@ -353,42 +389,6 @@ fun AppRoot(vm: MainViewModel) {
                 }
             }
 
-            // 全局唯一的设置入口：永远贴屏幕右上角，任何页面都不换地方
-            if (overlay != "settings") {
-                Box(
-                    Modifier
-                        .align(Alignment.TopEnd)
-                        .statusBarsPadding()
-                        .padding(top = 8.dp, end = 12.dp)
-                        .size(44.dp)
-                        .shadow(
-                            12.dp,
-                            CircleShape,
-                            ambientColor = palette.primary.copy(alpha = 0.22f),
-                            spotColor = palette.primary.copy(alpha = 0.28f)
-                        )
-                        .clip(CircleShape)
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color.White.copy(alpha = 0.92f),
-                                    palette.primarySoft.copy(alpha = 0.95f)
-                                )
-                            )
-                        )
-                        .border(1.dp, Color.White.copy(alpha = 0.9f), CircleShape)
-                        .clickable { overlay = "settings" },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        Icons.Outlined.Settings,
-                        "设置",
-                        tint = palette.primaryDeep,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-
             AnimatedVisibility(
                 visible = state.loading,
                 enter = fadeIn(tween(140)),
@@ -401,7 +401,7 @@ fun AppRoot(vm: MainViewModel) {
 }
 
 
-private const val CURRENT_VERSION = "0.40.0"
+private const val CURRENT_VERSION = "0.41.0"
 
 /** 更新弹窗：不用系统 AlertDialog，改成和主界面同一套玻璃卡片。 */
 @Composable

@@ -518,7 +518,7 @@ fun RepoScreen(
                             shape = RoundedCornerShape(11.dp),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                         ) {
-                            Text("只推送", fontSize = 12.sp, color = palette.primaryDeep)
+                            Text("一键推送", fontSize = 12.sp, color = palette.primaryDeep)
                         }
                         if (state.remoteUrl.isNotBlank()) {
                             TextButton(
