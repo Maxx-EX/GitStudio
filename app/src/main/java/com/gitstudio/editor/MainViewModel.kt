@@ -140,6 +140,8 @@ data class UiState(
     val termRunning: Boolean = false,
     /** 仓库页里的终端面板是否展开 */
     val termOpen: Boolean = true,
+    /** 切夜间前用的浅色主题，切回来时恢复 */
+    val lastLightTheme: String = "LIGHT",
     /** 终端当前目录（shell 的 $PWD） */
     val termCwd: String = "",
     /** 命令历史，最新的在最后 */
@@ -243,6 +245,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         repoRemoteStore.get(path)?.first ?: settingsStore.current.remote.url
 
     /** 清掉本项目自己的地址，回到全局设置里的那个 */
+    /** 右上角一键切夜间：深色 ↔ 上一次的浅色 */
+    fun toggleNightMode() {
+        val cur = settingsStore.current.themeMode
+        if (cur == "DARK") {
+            val back = _state.value.lastLightTheme.ifBlank { "LIGHT" }
+            settingsStore.update { it.copy(themeMode = back) }
+        } else {
+            _state.update { it.copy(lastLightTheme = cur.ifBlank { "LIGHT" }) }
+            settingsStore.update { it.copy(themeMode = "DARK") }
+        }
+    }
+
     /** 新建远程仓库默认可见性 */
     fun setNewRepoPrivate(private: Boolean) {
         settingsStore.update { it.copy(newRepoPrivate = private) }
@@ -1816,6 +1830,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     refresh()
                 }
             }
+            "reflog" -> {
+                val file = File(path, ".git/logs/HEAD")
+                if (!file.exists()) throw GitException("没有 reflog（还没提交过）")
+                val lines = file.readLines().takeLast(40).reversed()
+                lines.forEachIndexed { idx, line ->
+                    val parts = line.split("\t")
+                    val head = parts.getOrNull(0).orEmpty()
+                    val shas = head.split(" ")
+                    val msg = parts.getOrNull(1).orEmpty().trim()
+                    val to = shas.getOrNull(1)?.take(7) ?: "0000000"
+                    val from = shas.getOrNull(0)?.take(7) ?: "0000000"
+                    termSay("$to ${if (idx == 0) "HEAD@{0}" else "HEAD@{$idx}"} $from $msg")
+                }
+            }
             "stash" -> {
                 if (rest.contains("pop") || rest.contains("apply")) {
                     withContext(Dispatchers.IO) { engine.stashPop(path) }
@@ -2062,15 +2090,83 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
             }
-            "workflow", "run" -> {
+            "workflow" -> {
+                val slug = com.gitstudio.editor.core.parseGitHubSlug(effectiveRemote().url)
+                    ?: throw GitException("先给当前仓库配远程")
+                val action = rest.firstOrNull() ?: "list"
+                val base2 = "/repos/${slug.first}/${slug.second}"
+                suspend fun findWorkflow(key: String): String {
+                    val (code, body) = withContext(Dispatchers.IO) {
+                        githubApi.rawGet(token, "$base2/actions/workflows?per_page=100")
+                    }
+                    if (code != 200) throw GitException("列 workflow 失败：HTTP $code ${body.take(120)}")
+                    val arr = org.json.JSONObject(body).optJSONArray("workflows")
+                        ?: throw GitException("这个仓库里没有 workflow：把 .github/workflows/*.yml 推到默认分支之后再看")
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        val id = o.optLong("id").toString()
+                        val name = o.optString("name")
+                        val path = o.optString("path")
+                        if (key == id || key.equals(name, true) || key.equals(path, true) || path.endsWith("/" + key)) {
+                            return id
+                        }
+                    }
+                    throw GitException("找不到 workflow「$key」，先 gh workflow list 看名字")
+                }
+                when (action) {
+                    "list" -> {
+                        val (code, body) = withContext(Dispatchers.IO) {
+                            githubApi.rawGet(token, "$base2/actions/workflows?per_page=100")
+                        }
+                        if (code != 200) { termSay("HTTP $code\n${body.take(300)}", 2) } else {
+                            val arr = org.json.JSONObject(body).optJSONArray("workflows")
+                            if (arr == null || arr.length() == 0) {
+                                termSay("没有找到 workflow。", 2)
+                                termSay("检查两点：1) 文件在 .github/workflows/ 下；2) 推的是默认分支")
+                            } else {
+                                for (i in 0 until arr.length()) {
+                                    val o = arr.getJSONObject(i)
+                                    termSay("${o.optLong("id")}\t${o.optString("state")}\t${o.optString("name")}\t${o.optString("path")}")
+                                }
+                                termSay("")
+                                termSay("state=active 才能跑；disabled_manually 用 gh workflow enable <名字> 打开")
+                            }
+                        }
+                    }
+                    "run", "dispatch" -> {
+                        val key = rest.getOrNull(1) ?: throw GitException("用法：gh workflow run <文件名|名字|id> [--ref 分支]")
+                        val id = findWorkflow(key)
+                        val ref = if (rest.contains("--ref")) rest[rest.indexOf("--ref") + 1] else _state.value.branch.ifBlank { "main" }
+                        val payload = "{\"ref\":\"$ref\"}"
+                        val (code, body) = withContext(Dispatchers.IO) {
+                            githubApi.rawCall(token, "POST", "$base2/actions/workflows/$id/dispatches", payload)
+                        }
+                        if (code == 204) {
+                            termSay("✓ 已触发 workflow $key（ref=$ref）")
+                            termSay("  几秒后 gh run list 能看见它")
+                        } else termSay("HTTP $code\n${body.take(400)}", 2)
+                    }
+                    "enable", "disable" -> {
+                        val key = rest.getOrNull(1) ?: throw GitException("用法：gh workflow $action <文件名|名字|id>")
+                        val id = findWorkflow(key)
+                        val (code, body) = withContext(Dispatchers.IO) {
+                            githubApi.rawCall(token, "PUT", "$base2/actions/workflows/$id/$action", null)
+                        }
+                        if (code == 204) termSay("✓ 已${if (action == "enable") "启用" else "禁用"} workflow $key")
+                        else termSay("HTTP $code\n${body.take(400)}", 2)
+                    }
+                    else -> throw GitException("gh workflow: 支持 list / run / enable / disable")
+                }
+            }
+            "run" -> {
                 val slug = com.gitstudio.editor.core.parseGitHubSlug(effectiveRemote().url)
                     ?: throw GitException("先给当前仓库配远程")
                 val (code, body) = withContext(Dispatchers.IO) {
                     githubApi.rawGet(token, "/repos/${slug.first}/${slug.second}/actions/runs?per_page=10")
                 }
-                if (code != 200) { termSay("HTTP $code\n${body.take(400)}") } else {
+                if (code != 200) { termSay("HTTP $code\n${body.take(300)}", 2) } else {
                     val arr = org.json.JSONObject(body).optJSONArray("workflow_runs")
-                    if (arr == null || arr.length() == 0) termSay("no workflow runs") else {
+                    if (arr == null || arr.length() == 0) termSay("no workflow runs（Actions 从没跑过）") else {
                         for (i in 0 until arr.length()) {
                             val o = arr.getJSONObject(i)
                             termSay("#${o.optInt("run_number")}\t${o.optString("status")}/${o.optString("conclusion")}\t${o.optString("head_branch")}\t${o.optString("name")}")

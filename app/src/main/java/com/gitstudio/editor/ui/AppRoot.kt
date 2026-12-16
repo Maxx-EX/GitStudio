@@ -62,6 +62,8 @@ import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -261,40 +263,63 @@ fun AppRoot(vm: MainViewModel) {
                             .fillMaxWidth(),
                         contentAlignment = Alignment.TopCenter
                     ) {
-                    // 全局唯一的设置入口：贴着内容区右上角，手机和平板都一样，不在左上
+                    // 右上角两个按钮：夜间切换 + 设置（内容区右上，手机平板一致）
                     if (overlay != "settings") {
-                        Box(
+                        Column(
                             Modifier
                                 .align(Alignment.TopEnd)
                                 .zIndex(20f)
                                 .statusBarsPadding()
-                                .padding(top = 6.dp, end = 10.dp)
-                                .size(40.dp)
-                                .shadow(
-                                    8.dp,
-                                    CircleShape,
-                                    ambientColor = palette.primary.copy(alpha = 0.16f),
-                                    spotColor = palette.primary.copy(alpha = 0.2f)
+                                .padding(top = 6.dp, end = 10.dp),
+                            horizontalAlignment = Alignment.End
+                        ) {
+                            // 夜间
+                            Box(
+                                Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.surfaceRaised.copy(alpha = 0.86f))
+                                    .border(1.dp, palette.divider.copy(alpha = 0.6f), CircleShape)
+                                    .clickable { vm.toggleNightMode() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    if (settings.themeMode == "DARK") Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
+                                    "夜间模式",
+                                    tint = palette.primaryDeep.copy(alpha = 0.9f),
+                                    modifier = Modifier.size(16.dp)
                                 )
-                                .clip(CircleShape)
-                                .background(
-                                    Brush.verticalGradient(
-                                        listOf(
-                                            Color.White.copy(alpha = 0.82f),
-                                            palette.primarySoft.copy(alpha = 0.78f)
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Box(
+                                Modifier
+                                    .size(40.dp)
+                                    .shadow(
+                                        8.dp,
+                                        CircleShape,
+                                        ambientColor = palette.primary.copy(alpha = 0.16f),
+                                        spotColor = palette.primary.copy(alpha = 0.2f)
+                                    )
+                                    .clip(CircleShape)
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                Color.White.copy(alpha = 0.82f),
+                                                palette.primarySoft.copy(alpha = 0.78f)
+                                            )
                                         )
                                     )
+                                    .border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape)
+                                    .clickable { overlay = "settings" },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Settings,
+                                    "设置",
+                                    tint = palette.primaryDeep.copy(alpha = 0.9f),
+                                    modifier = Modifier.size(18.dp)
                                 )
-                                .border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape)
-                                .clickable { overlay = "settings" },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                Icons.Outlined.Settings,
-                                "设置",
-                                tint = palette.primaryDeep.copy(alpha = 0.9f),
-                                modifier = Modifier.size(18.dp)
-                            )
+                            }
                         }
                     }
 
@@ -403,7 +428,7 @@ fun AppRoot(vm: MainViewModel) {
 }
 
 
-private const val CURRENT_VERSION = "0.45.0"
+private const val CURRENT_VERSION = "0.46.0"
 
 /** 更新弹窗：不用系统 AlertDialog，改成和主界面同一套玻璃卡片。 */
 @Composable
