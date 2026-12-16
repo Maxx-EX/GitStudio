@@ -138,6 +138,8 @@ data class UiState(
     /** 终端：命令历史与输出 */
     val termLines: List<TermLine> = emptyList(),
     val termRunning: Boolean = false,
+    /** 仓库页里的终端面板是否展开 */
+    val termOpen: Boolean = true,
     /** 终端当前目录（shell 的 $PWD） */
     val termCwd: String = "",
     /** 命令历史，最新的在最后 */
@@ -218,6 +220,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val own = repoRemoteStore.get(_state.value.repoPath)
             ?: return global.copy(url = "", branch = global.branch)
         return global.copy(url = own.first, branch = own.second.ifBlank { global.branch })
+    }
+
+    /** 某个项目绑定的仓库 slug（owner/name），没有绑定返回 null */
+    fun remoteSlugFor(path: String): String? {
+        val url = repoRemoteStore.get(path)?.first ?: return null
+        val slug = com.gitstudio.editor.core.parseGitHubSlug(url) ?: return null
+        return "${slug.first}/${slug.second}"
     }
 
     /** 某个项目实际会推向哪个地址 */
@@ -1256,6 +1265,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     @Volatile private var termCapture: StringBuilder? = null
 
     fun clearTerminal() = _state.update { it.copy(termLines = emptyList()) }
+
+    fun setTerminalOpen(open: Boolean) = _state.update { it.copy(termOpen = open) }
 
     /** 有捕获缓冲时先攒着，命令跑完再一次性写进终端（这样管道能用） */
     /** 无条件写进终端（按钮触发的推送/建仓也走这里，用户能在终端看到输出） */

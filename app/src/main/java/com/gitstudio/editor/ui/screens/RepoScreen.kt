@@ -402,7 +402,8 @@ fun RepoScreen(
                                 active = recent.path == state.repoPath,
                                 onOpen = { vm.openRepo(recent.path); onEnterRepo() },
                                 onRemove = { vm.removeRecent(recent.path) },
-                                onTogglePin = { vm.togglePin(recent.path) }
+                                onTogglePin = { vm.togglePin(recent.path) },
+                                remoteSlug = vm.remoteSlugFor(recent.path)
                             )
                         }
                     }
@@ -536,13 +537,43 @@ fun RepoScreen(
         }
 
         item {
-            TerminalPanel(
-                vm = vm,
-                state = state,
-                embedded = true,
-                height = 300.dp,
-                onExpand = onOpenTerminal
-            )
+            if (state.termOpen) {
+                TerminalPanel(
+                    vm = vm,
+                    state = state,
+                    embedded = true,
+                    height = 300.dp,
+                    onExpand = onOpenTerminal,
+                    onClose = { vm.setTerminalOpen(false) }
+                )
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFF0B110C), RoundedCornerShape(12.dp))
+                        .border(1.dp, Color(0xFF17241A), RoundedCornerShape(12.dp))
+                        .clickable { vm.setTerminalOpen(true) }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "▸ 终端",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        color = Color(0xFF3BF07C)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        state.termLines.lastOrNull()?.text?.take(60) ?: "已收起，点一下展开",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 9.sp,
+                        color = Color(0xFF4E6354),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
         }
 
         item {
@@ -1061,7 +1092,8 @@ private fun RecentRow(
     active: Boolean,
     onOpen: () -> Unit,
     onRemove: () -> Unit,
-    onTogglePin: (() -> Unit)? = null
+    onTogglePin: (() -> Unit)? = null,
+    remoteSlug: String? = null
 ) {
     val palette = GitTheme.palette
     Row(
@@ -1094,11 +1126,28 @@ private fun RecentRow(
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (active) palette.primary else palette.text
             )
-            Text(
-                "${recent.branch} · ${recent.commitCount} 次提交",
-                style = MaterialTheme.typography.bodySmall,
-                color = palette.textTertiary
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "${recent.branch} · ${recent.commitCount} 次提交",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textTertiary
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    remoteSlug ?: "未绑定远程",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontSize = 9.5.sp,
+                    color = if (remoteSlug != null) palette.primaryDeep else palette.textTertiary.copy(alpha = 0.7f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .background(
+                            if (remoteSlug != null) palette.primarySoft else palette.surfaceSunken,
+                            RoundedCornerShape(5.dp)
+                        )
+                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                )
+            }
         }
         if (onTogglePin != null) {
             IconButton(onClick = onTogglePin, modifier = Modifier.size(32.dp)) {
@@ -1216,7 +1265,8 @@ private fun WelcomeScreen(vm: MainViewModel, state: UiState, onEnterRepo: () -> 
                                 active = false,
                                 onOpen = { vm.openRepo(recent.path); onEnterRepo() },
                                 onRemove = { vm.removeRecent(recent.path) },
-                                onTogglePin = { vm.togglePin(recent.path) }
+                                onTogglePin = { vm.togglePin(recent.path) },
+                                remoteSlug = vm.remoteSlugFor(recent.path)
                             )
                         }
                     }
