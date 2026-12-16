@@ -138,6 +138,10 @@ data class UiState(
     /** 终端：命令历史与输出 */
     val termLines: List<TermLine> = emptyList(),
     val termRunning: Boolean = false,
+    /** 终端当前目录（shell 的 $PWD） */
+    val termCwd: String = "",
+    /** 命令历史，最新的在最后 */
+    val termHistory: List<String> = emptyList(),
     /** 远程构建（GitHub Actions）最近几次运行 */
     val ciRuns: List<com.gitstudio.editor.core.GitHubApi.CiRun> = emptyList(),
     val ciLoading: Boolean = false,
@@ -976,7 +980,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             _state.update { it.copy(loading = true, busyLabel = "正在推送…") }
             val result = withContext(Dispatchers.IO) {
-                runCatching { engine.push(repo(), remote, current.branch) }
+                runCatching { pushWithRetry(repo(), remote, current.branch) }
             }
             result.onSuccess { msg ->
                 finishPush(msg)
@@ -996,7 +1000,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             settingsStore.update { st -> st.copy(remote = st.remote.copy(token = token)) }
                             rememberRemote(cloneUrl, current.branch)
                             _state.update { it.copy(busyLabel = "仓库已创建，正在推送…") }
-                            val msg = engine.push(repo(), remote.copy(url = cloneUrl, token = token), current.branch)
+                            val msg = pushWithRetry(repo(), remote.copy(url = cloneUrl, token = token), current.branch)
                             Triple(slug.first, cloneUrl, msg)
                         }
                     }
@@ -1192,7 +1196,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
             val pushed = withContext(Dispatchers.IO) {
-                runCatching { engine.push(repo(), remote, branch) }
+                runCatching { pushWithRetry(repo(), remote, branch) }
             }
             pushed.onSuccess { msg ->
                 finishPush("已同步：${if (fetched.upToDate) "本地本来就是最新" else "收到 ${fetched.sha.take(7)}"}；$msg")
@@ -1270,7 +1274,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         runCatching {
             val stdin = proc.outputStream
             stdin.write((command + "\n").toByteArray())
-            stdin.write(("printf '" + "\\n" + token + "%s" + "\\n" + "' \"$?\"\n").toByteArray())
+            stdin.write(("printf '" + "\\n" + token + "%s|%s" + "\\n" + "' \"$?\" \"\$PWD\"\n").toByteArray())
             stdin.flush()
         }.onFailure { return Pair("sh: 写不进去（${it.message}）\n", 1) }
 
@@ -1287,7 +1291,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val idx = text.indexOf(token)
             if (idx >= 0) {
                 val end = text.indexOf('\n', idx)
-                val code = text.substring(idx + token.length, if (end < 0) text.length else end).trim().toIntOrNull() ?: 0
+                val meta = text.substring(idx + token.length, if (end < 0) text.length else end).trim()
+                val code = meta.substringBefore('|').trim().toIntOrNull() ?: 0
+                val pwd = meta.substringAfter('|', "").trim()
+                if (pwd.isNotBlank()) _state.update { it.copy(termCwd = pwd) }
                 val out = text.substring(0, idx).trimEnd('\n', '\r')
                 return Pair(out, code)
             }
@@ -1314,6 +1321,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (input.isEmpty()) return
         if (_state.value.termRunning) return
         termSay("$ $input", 1)
+        _state.update {
+            it.copy(termHistory = (it.termHistory + input).takeLast(80))
+        }
 
         viewModelScope.launch {
             _state.update { it.copy(termRunning = true) }
@@ -1325,7 +1335,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val argvs = head.trim().split(Regex("\\s+"))
                 val builtin = argvs.firstOrNull()
 
-                if (builtin == "git" || builtin == "gh") {
+                if (builtin == "clear" || builtin == "cls") {
+                    clearTerminal()
+                } else if (builtin == "diagnose" || builtin == "gs" && argvs.getOrNull(1) == "diagnose") {
+                    runDiagnose()
+                } else if (builtin == "git" || builtin == "gh") {
                     val cap = StringBuilder()
                     termCapture = cap
                     try {
@@ -1354,6 +1368,113 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }.onFailure { e -> termSay(e.message ?: "命令执行失败", 2) }
             _state.update { it.copy(termRunning = false) }
         }
+    }
+
+
+
+    /** 网络类失败自动重试一次（429/5xx/超时/连接被重置），其余直接抛 */
+    private fun pushWithRetry(
+        path: String,
+        cfg: RemoteConfig,
+        branch: String,
+        onStep: ((String) -> Unit)? = null
+    ): String {
+        return try {
+            engine.push(path, cfg, branch, onStep)
+        } catch (e: Exception) {
+            if (!isRetryable(e.message)) throw e
+            onStep?.invoke("失败：${e.message}，1.5 秒后重试一次…")
+            Thread.sleep(1500)
+            engine.push(path, cfg, branch, onStep)
+        }
+    }
+
+    private fun isRetryable(msg: String?): Boolean {
+        val m = msg ?: return false
+        return listOf("超时", "timeout", "网络", "429", "502", "503", "504", "Broken pipe", "reset").any {
+            m.contains(it, ignoreCase = true)
+        }
+    }
+
+    /** 一键诊断：把「到底卡在哪」的关键证据全打出来 */
+    private suspend fun runDiagnose() {
+        val path = _state.value.repoPath
+        val remote = effectiveRemote()
+        termSay("=== GitStudio 诊断 ===")
+        termSay("仓库：${path.ifBlank { "(没有打开)" }}")
+        termSay("分支：${_state.value.branch}")
+        termSay("远程：${remote.url.ifBlank { "(未配置)" }}")
+        termSay("Token：${if (remote.token.isBlank()) "未配置" else "已配置（${remote.token.take(4)}…${remote.token.takeLast(4)}）"}")
+        termSay("")
+
+        // 1. 本地
+        if (path.isNotBlank()) {
+            val head = withContext(Dispatchers.IO) { NativeGit.head(path) }?.trim().orEmpty()
+            termSay("[1] 本地 HEAD：${head.ifBlank { "(没有提交)" }}")
+            val changes = withContext(Dispatchers.IO) { runCatching { engine.status(path) }.getOrNull() }
+            termSay("    未提交改动：${changes?.size ?: -1} 个")
+            val isRepo = File(path, ".git/HEAD").exists()
+            termSay("    .git/HEAD 存在：${if (isRepo) "是" else "否（不是 git 仓库）"}")
+        } else {
+            termSay("[1] 跳过：没有打开仓库")
+        }
+
+        // 2. Token
+        if (remote.token.isNotBlank()) {
+            withContext(Dispatchers.IO) {
+                runCatching { githubApi.account(remote.token) }
+            }.onSuccess { acc ->
+                termSay("[2] Token 属于：${acc.login}（scope: ${acc.scopes.ifBlank { "fine-grained" }}）")
+            }.onFailure { e ->
+                termSay("[2] Token 校验失败：${e.message}", 2)
+            }
+        } else {
+            termSay("[2] 跳过：没有 Token", 2)
+        }
+
+        // 3. 仓库是否存在
+        val slug = com.gitstudio.editor.core.parseGitHubSlug(remote.url)
+        if (slug != null && remote.token.isNotBlank()) {
+            val probe = withContext(Dispatchers.IO) {
+                runCatching { githubApi.repoProbe(remote.token, slug.first, slug.second) }
+            }
+            probe.onSuccess { p ->
+                termSay("[3] GET /repos/${slug.first}/${slug.second} → HTTP ${p.code}")
+                when (p.code) {
+                    200 -> termSay(
+                        "    仓库存在：${if (p.privateRepo) "private" else "public"}，" +
+                            "默认分支 ${p.defaultBranch.ifBlank { "(空)" }}"
+                    )
+                    404 -> termSay("    仓库不存在！这就是「GitHub 上看不到」的直接原因", 2)
+                    403 -> termSay("    没有权限看到这个仓库（Token 不属于该账号，或缺 repo scope）", 2)
+                    else -> termSay("    ${p.body.take(200)}", 2)
+                }
+            }.onFailure { e -> termSay("[3] 查询失败：${e.message}", 2) }
+        } else {
+            termSay("[3] 跳过：远程地址解析不出 owner/repo")
+        }
+
+        // 4. 远端引用
+        if (remote.url.isNotBlank()) {
+            val refs = withContext(Dispatchers.IO) {
+                runCatching {
+                    val raw = engine.discoverRaw(
+                        engine.normalizeBaseUrl(remote.url),
+                        remote.token,
+                        "receive-pack"
+                    )
+                    NativeGit.refSha(raw, "refs/heads/${_state.value.branch}")
+                }
+            }
+            refs.onSuccess { sha ->
+                termSay("[4] 远端 refs/heads/${_state.value.branch}：${sha?.trim()?.ifBlank { null } ?: "(不存在，需要首推)"}")
+            }.onFailure { e ->
+                termSay("[4] info/refs 拉取失败：${e.message}", 2)
+                termSay("    这一条失败通常说明是网络或 Token 问题，不是仓库问题", 2)
+            }
+        }
+        termSay("")
+        termSay("诊断结束。把上面 4 段发给开发者即可定位。")
     }
 
     /** 按 | 切分，跳过引号内的竖线 */
@@ -1569,7 +1690,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (remote.url.isBlank()) throw GitException("fatal: 没有远程地址，先在设置里配 Token，或 git remote add origin <url>")
                 termSay("枚举远端引用…")
                 val msg = withContext(Dispatchers.IO) {
-                    engine.push(path, remote, _state.value.branch) { step -> termSay("  · $step") }
+                    pushWithRetry(path, remote, _state.value.branch) { step -> termSay("  · $step") }
                 }
                 termSay(msg)
                 finishPush(msg)

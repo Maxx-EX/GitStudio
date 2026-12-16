@@ -228,7 +228,7 @@ class GitEngine(context: Context) {
     }
 
     /** 拿 info/refs 的原始字节，交给 C 侧解析（推送要对引用做精确比对） */
-    private fun discoverRaw(base: String, token: String, service: String): ByteArray {
+    fun discoverRaw(base: String, token: String, service: String): ByteArray {
         val url = "$base/info/refs?service=git-$service"
         client.newCall(requestBuilder(url, token).get().build()).execute().use { resp ->
             if (resp.code == 401) {

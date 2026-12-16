@@ -540,6 +540,7 @@ fun RepoScreen(
                 vm = vm,
                 state = state,
                 embedded = true,
+                height = 300.dp,
                 onExpand = onOpenTerminal
             )
         }
