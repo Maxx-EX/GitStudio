@@ -75,6 +75,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
@@ -280,6 +281,13 @@ fun RepoScreen(
                             }
                         }
                         TextButton(
+                            onClick = { vm.ciDownloadArtifact() },
+                            enabled = !state.ciLoading,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text("下载产物", fontSize = 12.sp, color = palette2.textSecondary)
+                        }
+                        TextButton(
                             onClick = { vm.ciDispatch() },
                             enabled = !state.ciDispatching,
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
@@ -344,6 +352,13 @@ fun RepoScreen(
                                     )
                                 }
                                 Text(label, fontSize = 11.sp, color = dot)
+                                Spacer(Modifier.width(4.dp))
+                                TextButton(
+                                    onClick = { vm.ciOpenLog(run) },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                ) {
+                                    Text("日志", fontSize = 11.sp, color = palette2.primaryDeep)
+                                }
                             }
                             if (i != state.ciRuns.take(5).lastIndex) {
                                 Box(
@@ -411,6 +426,54 @@ fun RepoScreen(
         }
 
         item { Spacer(Modifier.height(24.dp)) }
+    }
+
+    if (state.ciLogLoading || state.ciLog.isNotBlank()) {
+        AlertDialog(
+            onDismissRequest = { vm.ciCloseLog() },
+            title = {
+                Column {
+                    Text("构建日志", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        state.ciLogTitle,
+                        fontSize = 11.sp,
+                        color = palette.textTertiary
+                    )
+                }
+            },
+            text = {
+                if (state.ciLogLoading) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = palette.primaryDeep
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text("正在拉日志…", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                    }
+                } else {
+                    Column(
+                        Modifier
+                            .height(360.dp)
+                            .verticalScroll(rememberScrollState())
+                            .background(palette.surfaceSunken, RoundedCornerShape(8.dp))
+                            .padding(8.dp)
+                    ) {
+                        Text(
+                            state.ciLog,
+                            fontSize = 9.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = palette.text,
+                            lineHeight = 13.sp
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { vm.ciCloseLog() }) { Text("关闭") }
+            }
+        )
     }
 
     if (pendingUpdate || offerUpdate) {

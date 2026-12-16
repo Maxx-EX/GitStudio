@@ -130,7 +130,13 @@ data class UiState(
     val ciRuns: List<com.gitstudio.editor.core.GitHubApi.CiRun> = emptyList(),
     val ciLoading: Boolean = false,
     val ciDispatching: Boolean = false,
-    val ciMessage: String? = null
+    val ciMessage: String? = null,
+    /** 某次运行的日志尾部；非空时界面弹日志面板 */
+    val ciLog: String = "",
+    val ciLogTitle: String = "",
+    val ciLogLoading: Boolean = false,
+    /** 最近一次下载到本机的产物路径 */
+    val ciArtifactPath: String = ""
 ) {
     /** null = 还没检查过；true/false = 远端是否存在更新的提交。 */
     val remoteBehind: Boolean? get() = when {
@@ -984,6 +990,72 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 ciRefresh(silent = true)
             }.onFailure { e ->
                 _state.update { it.copy(ciDispatching = false, ciMessage = e.message ?: "触发失败") }
+            }
+        }
+    }
+
+
+    /** 看某次运行的日志尾部 */
+    fun ciOpenLog(run: com.gitstudio.editor.core.GitHubApi.CiRun) {
+        val target = ciTarget()
+        if (target == null) {
+            _state.update { it.copy(ciMessage = "需要 GitHub 仓库地址 + 有 workflow 权限的 Token") }
+            return
+        }
+        val (owner, repo, token) = target
+        _state.update {
+            it.copy(ciLogLoading = true, ciLog = "", ciLogTitle = "#${run.number} ${run.name}")
+        }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { githubApi.ciLogTail(token, owner, repo, run.id) }
+            }
+            result.onSuccess { text ->
+                _state.update { it.copy(ciLogLoading = false, ciLog = text) }
+            }.onFailure { e ->
+                _state.update {
+                    it.copy(ciLogLoading = false, ciLog = "", ciLogTitle = "", ciMessage = e.message ?: "读取日志失败")
+                }
+            }
+        }
+    }
+
+    fun ciCloseLog() {
+        _state.update { it.copy(ciLog = "", ciLogTitle = "", ciLogLoading = false) }
+    }
+
+    /** 把最新一次构建的产物（zip，内含 APK）下到 Download/GitStudio */
+    fun ciDownloadArtifact() {
+        val target = ciTarget()
+        if (target == null) {
+            _state.update { it.copy(ciMessage = "需要 GitHub 仓库地址 + 有 workflow 权限的 Token") }
+            return
+        }
+        val (owner, repo, token) = target
+        viewModelScope.launch {
+            _state.update { it.copy(ciLoading = true, ciMessage = "正在下载构建产物…") }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = File(
+                        android.os.Environment.getExternalStoragePublicDirectory(
+                            android.os.Environment.DIRECTORY_DOWNLOADS
+                        ),
+                        "GitStudio"
+                    )
+                    runCatching { githubApi.ciDownloadArtifact(token, owner, repo, dir) }
+                        .getOrElse { githubApi.ciDownloadArtifact(token, owner, repo, File(getApplication<Application>().filesDir, "artifacts")) }
+                }
+            }
+            result.onSuccess { file ->
+                _state.update {
+                    it.copy(
+                        ciLoading = false,
+                        ciArtifactPath = file.absolutePath,
+                        ciMessage = "已下载到 ${file.absolutePath}（${file.length() / 1024 / 1024} MB，解压即 APK）"
+                    )
+                }
+            }.onFailure { e ->
+                _state.update { it.copy(ciLoading = false, ciMessage = e.message ?: "下载失败") }
             }
         }
     }

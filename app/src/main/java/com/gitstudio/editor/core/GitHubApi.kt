@@ -6,6 +6,8 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import com.gitstudio.editor.data.GitException
 import org.json.JSONObject
+import java.io.File
+import java.util.zip.ZipInputStream
 import java.util.concurrent.TimeUnit
 
 /**
@@ -254,11 +256,80 @@ class GitHubApi(private val defaultRepo: String = "Maxx-EX/GitStudio") {
         return ""
     }
 
+
+    fun ciLogTail(token: String, owner: String, repo: String, runId: Long, maxLines: Int = 90): String {
+        val request = Request.Builder()
+            .url("https://api.github.com/repos/$owner/$repo/actions/runs/$runId/logs")
+            .addHeader("Authorization", "Bearer $token")
+            .addHeader("Accept", "application/vnd.github+json")
+            .addHeader("User-Agent", "GitStudio/Android")
+            .get()
+            .build()
+        http.newCall(request).execute().use { resp ->
+            if (resp.code == 404) throw GitException("还没有日志：这次运行可能还在排队，或者已过期")
+            if (resp.code == 410) throw GitException("日志已过期，GitHub 只保留 90 天")
+            if (!resp.isSuccessful) throw GitException("拉日志失败（HTTP ${resp.code}）")
+            val bytes = resp.body?.bytes() ?: throw GitException("日志是空的")
+            val lines = ArrayList<String>(400)
+            runCatching {
+                ZipInputStream(bytes.inputStream()).use { zip ->
+                    var entry = zip.nextEntry
+                    while (entry != null) {
+                        if (!entry.isDirectory && entry.name.endsWith(".txt", true)) {
+                            lines += "── ${entry.name} ──"
+                            val sb = StringBuilder()
+                            val buf = ByteArray(8192)
+                            while (true) {
+                                val n = zip.read(buf)
+                                if (n <= 0) break
+                                sb.append(String(buf, 0, n, Charsets.UTF_8))
+                            }
+                            sb.toString().lineSequence().forEach { lines += it }
+                        }
+                        entry = zip.nextEntry
+                    }
+                }
+            }
+            if (lines.isEmpty()) throw GitException("日志解不开，去网页看完整版吧")
+            return lines.takeLast(maxLines).joinToString("\n")
+        }
+    }
+
+    /** 下载最近一次未过期构建的产物（zip，里面就是 APK），返回落盘文件 */
+    fun ciDownloadArtifact(token: String, owner: String, repo: String, destDir: File): File {
+        val obj = apiGet(token, "/repos/$owner/$repo/actions/artifacts?per_page=10")
+        val arr = obj.optJSONArray("artifacts") ?: throw GitException("这个仓库还没有构建产物")
+        var url = ""
+        var name = ""
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            if (o.optBoolean("expired")) continue
+            url = o.optString("archive_download_url")
+            name = o.optString("name").ifBlank { "artifact" }
+            break
+        }
+        if (url.isBlank()) throw GitException("产物都过期了，重新构建一次")
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("Authorization", "Bearer $token")
+            .addHeader("User-Agent", "GitStudio/Android")
+            .get()
+            .build()
+        http.newCall(request).execute().use { resp ->
+            if (!resp.isSuccessful) throw GitException("下载产物失败（HTTP ${resp.code}）")
+            destDir.mkdirs()
+            val safe = name.replace(Regex("[^A-Za-z0-9._-]"), "-").ifBlank { "artifact" }
+            val file = File(destDir, "$safe.zip")
+            resp.body?.byteStream()?.use { input ->
+                file.outputStream().use { out -> input.copyTo(out) }
+            } ?: throw GitException("产物是空的")
+            if (file.length() <= 0) throw GitException("产物下载为空，稍后再试")
+            return file
+        }
+    }
+
 }
-/**
- * 从 https://github.com/owner/repo(.git) 里取出 owner 与 repo。
- * 解析不出来（比如自建 Git 服务）返回 null。
- */
+
 fun parseGitHubSlug(url: String): Pair<String, String>? {
     val cleaned = url.trim().trimEnd('/').removeSuffix(".git")
     val marker = "github.com/"
