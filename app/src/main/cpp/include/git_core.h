@@ -200,7 +200,22 @@ int gc_protocol_build_receive_pack(const uint8_t new_sha[20], const uint8_t *old
                                    gc_buf *out);
 int gc_protocol_build_upload_pack(const uint8_t *wants, size_t want_count,
                                   const uint8_t *haves, size_t have_count, gc_buf *out);
-int gc_protocol_parse_report(const char *body, size_t len, gc_buf *out);
+int gc_protocol_parse_report(const char *body, size_t len, const char *refname, gc_buf *out);
+
+/* ------------------------------------------------------------------ */
+/* 推送链路（gc_transport.c）                                          */
+/* ------------------------------------------------------------------ */
+
+/* 取远端某个引用的 sha；refname 传 NULL 取默认分支。exists=0 表示远端还没有这个分支 */
+int gc_push_ref_sha(const char *body, size_t len, const char *refname,
+                    char out_hex[41], int *exists);
+/* 组 receive-pack 请求，做参数校验 */
+int gc_push_build(const uint8_t new_sha[20], const uint8_t *old_sha,
+                  const char *refname, const uint8_t *pack, size_t pack_len,
+                  gc_buf *out);
+/* 推后确认：远端引用必须指向刚推的 sha */
+int gc_push_confirm(const char *refs_body, size_t len, const char *refname,
+                    const char *expect_hex);
 
 /* ------------------------------------------------------------------ */
 /* 仓库级操作（返回 0 成功，-1 失败并设置 gc_last_error）              */

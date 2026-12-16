@@ -53,6 +53,12 @@ object NativeGit {
 
     external fun buildFetchRequest(wantHex: String, haveHex: String?): ByteArray?
     external fun parseRefs(body: ByteArray): String?
-    external fun parseReport(body: ByteArray): String?
+    external fun parseReport(body: ByteArray, refName: String?): String?
+
+    /** 从 info/refs 响应里取某个引用的 sha；远端没有返回空串 */
+    external fun refSha(body: ByteArray, refName: String?): String?
+
+    /** 推后确认：返回空串=远端确实指向刚推的 sha */
+    external fun confirmPush(body: ByteArray, refName: String?, expect: String?): String?
     external fun unpackPack(repo: String, pack: ByteArray): Int
 }

@@ -462,8 +462,9 @@ FN(buildPushRequest)(JNIEnv *env, jobject thiz, jstring repo_path, jstring local
 
                     gc_buf request;
                     gc_buf_init(&request);
-                    gc_protocol_build_receive_pack(head, old_ptr, ref, pack.data, pack.len, &request);
-                    result = to_jbytes(env, request.data, request.len);
+                    if (gc_push_build(head, old_ptr, ref, pack.data, pack.len, &request) == 0) {
+                        result = to_jbytes(env, request.data, request.len);
+                    }
                     gc_buf_free(&request);
                 }
                 gc_buf_free(&pack);
@@ -499,6 +500,40 @@ FN(buildFetchRequest)(JNIEnv *env, jobject thiz, jstring want_hex, jstring have_
     return result;
 }
 
+/* 从 info/refs 里取某个引用的 sha：返回 hex，远端没有这个引用返回空串 */
+JNIEXPORT jstring JNICALL
+FN(refSha)(JNIEnv *env, jobject thiz, jbyteArray body, jstring refname) {
+    (void) thiz;
+    jsize len = (*env)->GetArrayLength(env, body);
+    jbyte *data = (*env)->GetByteArrayElements(env, body, NULL);
+    char *ref = to_cstr(env, refname);
+    char sha[41];
+    int exists = 0;
+    gc_clear_error();
+    gc_push_ref_sha((const char *) data, (size_t) len, ref, sha, &exists);
+    if (!exists) sha[0] = '\0';
+    (*env)->ReleaseByteArrayElements(env, body, data, JNI_ABORT);
+    free(ref);
+    return to_jstring(env, sha);
+}
+
+/* 推后确认：返回空串表示对得上，否则返回原因 */
+JNIEXPORT jstring JNICALL
+FN(confirmPush)(JNIEnv *env, jobject thiz, jbyteArray body, jstring refname, jstring expect) {
+    (void) thiz;
+    jsize len = (*env)->GetArrayLength(env, body);
+    jbyte *data = (*env)->GetByteArrayElements(env, body, NULL);
+    char *ref = to_cstr(env, refname);
+    char *want = to_cstr(env, expect);
+    gc_clear_error();
+    int rc = gc_push_confirm((const char *) data, (size_t) len, ref, want);
+    jstring result = to_jstring(env, rc == 0 ? "" : gc_last_error());
+    (*env)->ReleaseByteArrayElements(env, body, data, JNI_ABORT);
+    free(ref);
+    free(want);
+    return result;
+}
+
 JNIEXPORT jstring JNICALL
 FN(parseRefs)(JNIEnv *env, jobject thiz, jbyteArray body) {
     (void) thiz;
@@ -514,17 +549,23 @@ FN(parseRefs)(JNIEnv *env, jobject thiz, jbyteArray body) {
 }
 
 JNIEXPORT jstring JNICALL
-FN(parseReport)(JNIEnv *env, jobject thiz, jbyteArray body) {
+FN(parseReport)(JNIEnv *env, jobject thiz, jbyteArray body, jstring refname) {
     (void) thiz;
     jsize len = (*env)->GetArrayLength(env, body);
     jbyte *data = (*env)->GetByteArrayElements(env, body, NULL);
+    char *ref = to_cstr(env, refname);
     gc_buf out;
     gc_buf_init(&out);
-    int rc = gc_protocol_parse_report((const char *) data, (size_t) len, &out);
-    (*env)->ReleaseByteArrayElements(env, body, data, JNI_ABORT);
-    if (rc != 0 && out.len == 0) {
-        gc_buf_append_str(&out, "服务端拒绝了本次推送");
+    if (len <= 0) {
+        gc_buf_append_str(&out, "服务端返回空响应，推送没有生效（检查地址与 Token 权限）");
+    } else {
+        int rc = gc_protocol_parse_report((const char *) data, (size_t) len, ref, &out);
+        if (rc != 0 && out.len == 0) {
+            gc_buf_append_str(&out, "服务端拒绝了本次推送");
+        }
     }
+    (*env)->ReleaseByteArrayElements(env, body, data, JNI_ABORT);
+    free(ref);
     jstring result = to_jstring(env, (const char *) (out.data ? out.data : (uint8_t *) ""));
     gc_buf_free(&out);
     return result;

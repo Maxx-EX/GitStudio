@@ -1060,7 +1060,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         showMessage(msg)
         // 推完去 GitHub 看一眼仓库到底在不在：接口说成功但仓库不存在的情况要能立刻暴露
-        val remote = settingsStore.current.remote
+        val remote = effectiveRemote()
         val slug = com.gitstudio.editor.core.parseGitHubSlug(remote.url)
         val token = remote.token
         if (slug != null && token.isNotBlank()) {
@@ -1070,7 +1070,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 _state.update { it.copy(remoteVerified = exists, remoteSlug = "${slug.first}/${slug.second}") }
                 if (!exists) {
-                    showMessage("推送到 ${slug.first}/${slug.second} 了，但 API 读不到这个仓库：检查 Token 是否有该仓库权限")
+                    _state.update {
+                        it.copy(
+                            error = "推送报告成功，但 GitHub API 读不到 ${slug.first}/${slug.second}。" +
+                                "这个地址不是你账号下的仓库（或 Token 没权限），去「远程地址」换成自己的仓库再推一次"
+                        )
+                    }
                 }
             }
         }

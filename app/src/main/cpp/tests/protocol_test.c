@@ -55,7 +55,7 @@ int main(void) {
 
     gc_buf msg;
     gc_buf_init(&msg);
-    check(gc_protocol_parse_report((const char *) report.data, report.len, &msg) == 0,
+    check(gc_protocol_parse_report((const char *) report.data, report.len, "refs/heads/main", &msg) == 0,
           "parse ok report");
     check(msg.len == 0, "no error message on success");
     gc_buf_free(&report);
@@ -68,7 +68,7 @@ int main(void) {
     gc_pkt_write(&bad, "ng refs/heads/main non-fast-forward\n", 36);
     gc_buf err;
     gc_buf_init(&err);
-    check(gc_protocol_parse_report((const char *) bad.data, bad.len, &err) != 0, "parse ng report");
+    check(gc_protocol_parse_report((const char *) bad.data, bad.len, "refs/heads/main", &err) != 0, "parse ng report");
     printf("      error: %s\n", err.data ? (char *) err.data : "(empty)");
     check(err.data && strstr((char *) err.data, "non-fast-forward") != NULL, "error reason captured");
     gc_buf_free(&bad);

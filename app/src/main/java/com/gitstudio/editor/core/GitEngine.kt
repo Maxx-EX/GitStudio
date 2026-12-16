@@ -227,6 +227,29 @@ class GitEngine(context: Context) {
             ?.get(0)
     }
 
+    /** 拿 info/refs 的原始字节，交给 C 侧解析（推送要对引用做精确比对） */
+    private fun discoverRaw(base: String, token: String, service: String): ByteArray {
+        val url = "$base/info/refs?service=git-$service"
+        client.newCall(requestBuilder(url, token).get().build()).execute().use { resp ->
+            if (resp.code == 401) {
+                throw GitException("Token 无效或已过期（401）。私有仓库要用有 repo 权限的 Token")
+            }
+            if (resp.code == 403) {
+                throw GitException("Token 没有这个仓库的权限（403），确认勾了 repo")
+            }
+            if (resp.code == 404) {
+                throw GitException("仓库不存在或没有权限（404）。私有仓库必须带有效 Token")
+            }
+            if (resp.code == 429) {
+                throw GitException("请求太频繁被 GitHub 拦下了（429），等一会儿再试")
+            }
+            if (!resp.isSuccessful) {
+                throw GitException("无法访问仓库（HTTP ${resp.code}）：$base")
+            }
+            return resp.body?.bytes() ?: throw GitException("远端返回为空")
+        }
+    }
+
     private fun discover(base: String, token: String, service: String): String {
         val url = "$base/info/refs?service=git-$service"
         client.newCall(requestBuilder(url, token).get().build()).execute().use { resp ->
@@ -265,15 +288,23 @@ class GitEngine(context: Context) {
         return if (count == 0) "连接成功，仓库为空" else "连接成功，发现 $count 个引用"
     }
 
+    /**
+     * 推送。四步全部走底层 C 实现：
+     *   1) 读 info/refs，精确取这个分支当前的 sha（远端没有 → 新建）
+     *   2) 组 receive-pack 请求（校验 ref/pack）
+     *   3) 解析 report-status，必须 unpack ok + ok <ref>
+     *   4) 推完再读一次 info/refs，确认远端引用真的变成刚推的 sha
+     * 任何一步不成立都当失败，不再出现「界面说推到了 main，远端其实没有」。
+     */
     fun push(repo: String, remote: RemoteConfig, branch: String): String {
         val base = normalizeBaseUrl(remote.url)
         val refName = "refs/heads/$branch"
-        val remoteRefs = discover(base, remote.token, "receive-pack")
 
-        val oldSha = remoteRefs.lineSequence()
-            .map { it.split('\t') }
-            .firstOrNull { it.size == 2 && it[1] == refName }
-            ?.get(0)
+        val localSha = NativeGit.head(repo)?.trim().orEmpty()
+        if (localSha.length != 40) throw GitException("本地还没有提交，没有东西可推")
+
+        val before = discoverRaw(base, remote.token, "receive-pack")
+        val oldSha = NativeGit.refSha(before, refName)?.trim().orEmpty().ifBlank { null }
 
         val payload = NativeGit.buildPushRequest(repo, branch, oldSha, refName)
             ?: throw GitException("打包失败：${lastError()}")
@@ -286,12 +317,32 @@ class GitEngine(context: Context) {
 
         client.newCall(request).execute().use { resp ->
             if (!resp.isSuccessful) {
-                throw GitException("推送失败（HTTP ${resp.code}）")
+                val hint = when (resp.code) {
+                    401 -> "Token 无效或没权限"
+                    403 -> "没有写权限（Token 缺 repo 权限，或这个仓库不属于你）"
+                    404 -> "远程仓库不存在"
+                    411, 413 -> "提交太大，超过了服务端限制"
+                    else -> "服务端返回 HTTP ${resp.code}"
+                }
+                throw GitException("推送失败：$hint（HTTP ${resp.code}）")
             }
             val body = resp.body?.bytes() ?: ByteArray(0)
-            val report = NativeGit.parseReport(body).orEmpty().trim()
-            if (report.isNotEmpty()) throw GitException(report)
-            return if (oldSha.isNullOrEmpty()) "已创建远端分支 $branch" else "已推送到 $branch"
+            if (body.isEmpty()) {
+                throw GitException("推送没有生效：服务端返回空响应。检查这个地址是不是你自己的仓库")
+            }
+            val report = NativeGit.parseReport(body, refName).orEmpty().trim()
+            if (report.isNotEmpty()) throw GitException("推送没有生效：$report")
+        }
+
+        // 推后确认：远端必须真的指向本地这个提交
+        val after = discoverRaw(base, remote.token, "receive-pack")
+        val mismatch = NativeGit.confirmPush(after, refName, localSha)?.trim().orEmpty()
+        if (mismatch.isNotEmpty()) throw GitException("推送没有生效：$mismatch")
+
+        return if (oldSha == null) {
+            "已创建远端分支 $branch（${localSha.take(7)}）"
+        } else {
+            "已推送到 $branch（${localSha.take(7)}）"
         }
     }
 

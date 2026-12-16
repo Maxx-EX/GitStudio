@@ -13,6 +13,7 @@ add_library(gitcore SHARED
         src/gc_diff.c
         src/gc_pack.c
         src/gc_protocol.c
+        src/gc_transport.c
         src/gc_repo.c
         src/jni_bridge.c)
 

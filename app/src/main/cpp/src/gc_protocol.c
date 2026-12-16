@@ -146,9 +146,21 @@ int gc_protocol_build_upload_pack(const uint8_t *wants, size_t want_count,
     return 0;
 }
 
-int gc_protocol_parse_report(const char *body, size_t len, gc_buf *out) {
+/*
+ * 解析服务端的 report-status。
+ *
+ * 以前只要没读到失败行就返回成功，导致「HTTP 200 + 空 body」也被当成推送成功，
+ * 界面上就会显示「已推送到 main」，而远端其实什么都没变。
+ * 现在必须同时看到 `unpack ok` 和一条匹配目标引用的 `ok <ref>` 才算成功。
+ */
+int gc_protocol_parse_report(const char *body, size_t len, const char *refname, gc_buf *out) {
     size_t pos = 0;
+    int unpack_ok = 0;
+    int unpack_seen = 0;
+    int ref_ok = 0;
     int failures = 0;
+    int saw_line = 0;
+
     while (pos + 4 <= len) {
         const char *line = NULL;
         size_t line_len = 0;
@@ -157,31 +169,84 @@ int gc_protocol_parse_report(const char *body, size_t len, gc_buf *out) {
             if (rc == 0) continue;
             break;
         }
-        /* side-band: 首字节为通道号 */
-        if ((unsigned char) line[0] == 1 || (unsigned char) line[0] == 2) {
+        saw_line = 1;
+
+        /* 去掉行尾换行，方便比较 */
+        size_t n = line_len;
+        while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) n--;
+
+        /* side-band: 首字节是通道号，通道 2 是错误输出 */
+        if (n > 1 && ((unsigned char) line[0] == 1 || (unsigned char) line[0] == 2)) {
             if ((unsigned char) line[0] == 2) {
-                gc_buf_append(out, line + 1, line_len - 1);
+                gc_buf_append(out, line + 1, n - 1);
+                gc_buf_append_str(out, "\n");
                 failures = 1;
             }
             continue;
         }
-        if (line_len > 7 && memcmp(line, "unpack ", 7) == 0) {
-            if (line_len < 10 || memcmp(line + 7, "ok", 2) != 0) {
-                gc_buf_append_str(out, "解包失败: ");
-                gc_buf_append(out, line + 7, line_len - 7);
-                failures = 1;
-            }
-            continue;
-        }
-        if (line_len > 3 && memcmp(line, "ng ", 3) == 0) {
-            gc_buf_append_str(out, "拒绝: ");
-            gc_buf_append(out, line + 3, line_len - 3);
+
+        if (n >= 3 && memcmp(line, "ERR", 3) == 0) {
+            gc_buf_append_str(out, "服务端报错: ");
+            gc_buf_append(out, line + 3, n - 3);
             failures = 1;
             continue;
         }
+
+        if (n >= 7 && memcmp(line, "unpack ", 7) == 0) {
+            unpack_seen = 1;
+            if (n >= 9 && memcmp(line + 7, "ok", 2) == 0) {
+                unpack_ok = 1;
+            } else {
+                gc_buf_append_str(out, "解包失败: ");
+                gc_buf_append(out, line + 7, n - 7);
+                gc_buf_append_str(out, "\n");
+                failures = 1;
+            }
+            continue;
+        }
+
+        if (n >= 3 && memcmp(line, "ng ", 3) == 0) {
+            gc_buf_append_str(out, "远程拒绝: ");
+            gc_buf_append(out, line + 3, n - 3);
+            gc_buf_append_str(out, "\n");
+            failures = 1;
+            continue;
+        }
+
+        if (n >= 3 && memcmp(line, "ok ", 3) == 0) {
+            const char *name = line + 3;
+            size_t name_len = n - 3;
+            if (refname == NULL || refname[0] == '\0') {
+                ref_ok = 1;
+            } else {
+                size_t want = strlen(refname);
+                if (name_len == want && memcmp(name, refname, want) == 0) ref_ok = 1;
+            }
+            continue;
+        }
     }
-    if (!failures) {
-        gc_buf_reset(out);
+
+    if (failures) return -1;
+
+    if (!saw_line) {
+        gc_buf_append_str(out, "服务端返回空响应，推送没有生效（检查地址与 Token 权限）");
+        return -1;
     }
-    return failures ? -1 : 0;
+    if (!unpack_seen) {
+        gc_buf_append_str(out, "服务端没有返回 unpack 状态，无法确认推送结果");
+        return -1;
+    }
+    if (!unpack_ok) {
+        gc_buf_append_str(out, "服务端没有确认解包成功");
+        return -1;
+    }
+    if (!ref_ok) {
+        gc_buf_append_str(out, "服务端没有确认引用更新");
+        if (refname && refname[0]) {
+            gc_buf_append_str(out, ": ");
+            gc_buf_append_str(out, refname);
+        }
+        return -1;
+    }
+    return 0;
 }
