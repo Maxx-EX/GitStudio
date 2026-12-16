@@ -165,9 +165,10 @@ fun TerminalPanel(
         }
     }
 
-    fun submit() {
-        if (input.isNotBlank() && !state.termRunning) {
-            vm.runTerminal(input)
+    fun submit(cmd: String) {
+        val text = cmd.trim()
+        if (text.isNotEmpty() && !state.termRunning) {
+            vm.runTerminal(text)
             input = ""
             histIdx = -1
         }
@@ -300,7 +301,7 @@ private fun PromptLine(
     value: String,
     onChange: (String) -> Unit,
     focus: FocusRequester,
-    onSubmit: () -> Unit,
+    onSubmit: (String) -> Unit,
     running: Boolean,
     fontSize: Float
 ) {
@@ -315,7 +316,16 @@ private fun PromptLine(
         )
         BasicTextField(
             value = value,
-            onValueChange = onChange,
+            onValueChange = { text ->
+                // 任何输入法的回车都会先插入换行：看到换行就当成「执行」
+                if (text.contains('\n')) {
+                    val cmd = text.replace("\n", "")
+                    onChange(cmd)
+                    if (!running) onSubmit(cmd)
+                } else {
+                    onChange(text)
+                }
+            },
             modifier = Modifier
                 .weight(1f)
                 .focusRequester(focus)
@@ -323,7 +333,7 @@ private fun PromptLine(
                     if (ev.type == KeyEventType.KeyDown &&
                         (ev.key == Key.Enter || ev.key == Key.NumPadEnter)
                     ) {
-                        if (!running) onSubmit()
+                        if (!running) onSubmit(value)
                         true
                     } else false
                 },
@@ -340,7 +350,7 @@ private fun PromptLine(
                 autoCorrect = false,
                 keyboardType = KeyboardType.Ascii
             ),
-            keyboardActions = KeyboardActions(onSend = { if (!running) onSubmit() })
+            keyboardActions = KeyboardActions(onSend = { if (!running) onSubmit(value) })
         )
         // 粘贴：长按/点击从剪贴板取一行命令
         Text(
@@ -362,7 +372,7 @@ private fun PromptLine(
             fontSize = 15.sp,
             color = if (running) TermMute else TermGreen,
             modifier = Modifier
-                .clickable { if (!running) onSubmit() }
+                .clickable { if (!running) onSubmit(value) }
                 .padding(horizontal = 6.dp, vertical = 2.dp)
         )
     }

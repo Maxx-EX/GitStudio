@@ -1386,6 +1386,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
 
 
+
+    /**
+     * 用 REST 复核（不经过 git 协议）：返回一句人能读懂的话。
+     * git 协议说 ok、REST 说 404，说明中间层伪造了响应或 token 看不到这个仓库。
+     */
+    private suspend fun restVerifyRemote(token: String): String {
+        val slug = com.gitstudio.editor.core.parseGitHubSlug(effectiveRemote().url) ?: return ""
+        return withContext(Dispatchers.IO) {
+            runCatching { githubApi.repoProbe(token, slug.first, slug.second) }.fold(
+                onSuccess = { p ->
+                    when (p.code) {
+                        200 -> "REST 复核：GET /repos/${slug.first}/${slug.second} → 200，" +
+                            if (p.privateRepo) "**private**（未登录或换账号看会显示 0 个仓库，正常）"
+                            else "public（任何人打开 github.com/${slug.first}/${slug.second} 都能看到）"
+                        404 -> "REST 复核：GET /repos/${slug.first}/${slug.second} → **404**。" +
+                            "git 协议说成功但 API 说没有，说明请求被中间层伪装，或 token 不属于该仓库"
+                        401 -> "REST 复核：401，Token 已失效"
+                        else -> "REST 复核：HTTP ${p.code} ${p.body.take(120)}"
+                    }
+                },
+                onFailure = { e -> "REST 复核失败：${e.message}" }
+            )
+        }
+    }
+
     /** 网络类失败自动重试一次（429/5xx/超时/连接被重置），其余直接抛 */
     private fun pushWithRetry(
         path: String,
@@ -1487,8 +1512,42 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 termSay("    这一条失败通常说明是网络或 Token 问题，不是仓库问题", 2)
             }
         }
+        // 5. 账号仓库列表里有没有它
+        if (remote.token.isNotBlank() && slug != null) {
+            val listed = withContext(Dispatchers.IO) {
+                runCatching {
+                    val (code, body) = githubApi.rawGet(remote.token, "/user/repos?per_page=100&sort=updated")
+                    if (code != 200) "HTTP $code" else {
+                        val arr = org.json.JSONArray(body)
+                        var found = false
+                        val names = StringBuilder()
+                        for (i in 0 until arr.length()) {
+                            val o = arr.getJSONObject(i)
+                            val full = o.optString("full_name")
+                            if (names.length < 300) names.append(full).append("  ")
+                            if (full.equals("${slug.first}/${slug.second}", ignoreCase = true)) found = true
+                        }
+                        "count=${arr.length()} found=$found|${names.toString().trim()}"
+                    }
+                }
+            }
+            listed.onSuccess { line ->
+                if (line.startsWith("count=")) {
+                    val body = line.substringAfter("count=")
+                    val total = body.substringBefore(" found=")
+                    val found = body.substringAfter("found=").substringBefore("|")
+                    termSay("[5] 账号下仓库列表：共 $total 个，包含 ${slug.first}/${slug.second}：${if (found == "true") "是" else "否"}")
+                    termSay("    ${body.substringAfter("|").take(200)}")
+                } else {
+                    termSay("[5] 列表查询失败：$line", 2)
+                }
+            }.onFailure { e -> termSay("[5] 列表查询失败：${e.message}", 2) }
+        } else {
+            termSay("[5] 跳过：没有 Token 或解析不出 owner/repo")
+        }
+
         termSay("")
-        termSay("诊断结束。把上面 4 段发给开发者即可定位。")
+        termSay("诊断结束。把上面 5 段发给开发者即可定位。")
     }
 
     /** 按 | 切分，跳过引号内的竖线 */
@@ -1724,6 +1783,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     pushWithRetry(path, remote, _state.value.branch) { step -> termSay("  · $step") }
                 }
                 termSay(msg)
+                termSay(restVerifyRemote(remote.token.ifBlank { settingsStore.current.remote.token }))
                 finishPush(msg)
                 refresh()
             }
@@ -1831,6 +1891,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         termSay("  · ${url}")
                         rememberRemote(url, _state.value.branch, sourcePath)
                         termSay("  · remote $remoteName -> $url")
+                        termSay("  · 可见性：${if (isPrivate) "private（只有登录该账号才能看到，别人打开是 0 个仓库）" else "public"}")
+                        termSay(restVerifyRemote(token))
 
                         if (rest.contains("--push") || rest.contains("-p")) {
                             termSay("Pushing to $remoteName …")
@@ -1861,6 +1923,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             githubApi.rawDelete(token, "/repos/${slug[0]}/${slug[1]}")
                         }
                         termSay(if (code == 204) "✓ Deleted repository ${slug[0]}/${slug[1]}" else "HTTP $code\n${body.take(400)}")
+                    }
+                    "edit" -> {
+                        val slug = targets.firstOrNull()?.split("/")?.takeIf { it.size == 2 }
+                            ?: com.gitstudio.editor.core.parseGitHubSlug(effectiveRemote().url)?.let { listOf(it.first, it.second) }
+                            ?: throw GitException("用法：gh repo edit owner/name --visibility public")
+                        val vis = when {
+                            rest.contains("--visibility") -> rest[rest.indexOf("--visibility") + 1].lowercase()
+                            rest.contains("--public") -> "public"
+                            rest.contains("--private") -> "private"
+                            else -> throw GitException("用法：gh repo edit owner/name --visibility public|private")
+                        }
+                        val payload = "{\"private\":${vis == "private"}}"
+                        val (code, body) = withContext(Dispatchers.IO) {
+                            githubApi.rawCall(token, "PATCH", "/repos/${slug[0]}/${slug[1]}", payload)
+                        }
+                        if (code == 200) {
+                            termSay("✓ ${slug[0]}/${slug[1]} 现在是 $vis")
+                            termSay("  打开 https://github.com/${slug[0]}/${slug[1]} 就能看到")
+                        } else {
+                            termSay("HTTP $code\n${body.take(400)}", 2)
+                        }
                     }
                     "view", "info" -> {
                         val slug = targets.firstOrNull()?.split("/")?.takeIf { it.size == 2 }
