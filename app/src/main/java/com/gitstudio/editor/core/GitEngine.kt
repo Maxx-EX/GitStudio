@@ -296,18 +296,29 @@ class GitEngine(context: Context) {
      *   4) 推完再读一次 info/refs，确认远端引用真的变成刚推的 sha
      * 任何一步不成立都当失败，不再出现「界面说推到了 main，远端其实没有」。
      */
-    fun push(repo: String, remote: RemoteConfig, branch: String): String {
+    fun push(
+        repo: String,
+        remote: RemoteConfig,
+        branch: String,
+        onStep: ((String) -> Unit)? = null
+    ): String {
         val base = normalizeBaseUrl(remote.url)
         val refName = "refs/heads/$branch"
+        onStep?.invoke("远端：$base")
+        onStep?.invoke("引用：$refName")
 
         val localSha = NativeGit.head(repo)?.trim().orEmpty()
+        onStep?.invoke("本地 HEAD：${localSha.ifBlank { "(空)" }}")
         if (localSha.length != 40) throw GitException("本地还没有提交，没有东西可推")
 
         val before = discoverRaw(base, remote.token, "receive-pack")
+        onStep?.invoke("info/refs：${before.size} 字节")
         val oldSha = NativeGit.refSha(before, refName)?.trim().orEmpty().ifBlank { null }
+        onStep?.invoke("远端 $refName：${oldSha ?: "不存在（将新建）"}")
 
         val payload = NativeGit.buildPushRequest(repo, branch, oldSha, refName)
             ?: throw GitException("打包失败：${lastError()}")
+        onStep?.invoke("请求体：${payload.size} 字节")
 
         val request = requestBuilder("$base/git-receive-pack", remote.token)
             .header("Content-Type", "application/x-git-receive-pack-request")
@@ -330,12 +341,16 @@ class GitEngine(context: Context) {
             if (body.isEmpty()) {
                 throw GitException("推送没有生效：服务端返回空响应。检查这个地址是不是你自己的仓库")
             }
+            onStep?.invoke("回执：${body.size} 字节")
             val report = NativeGit.parseReport(body, refName).orEmpty().trim()
             if (report.isNotEmpty()) throw GitException("推送没有生效：$report")
+            onStep?.invoke("回执校验通过（unpack ok + ok $refName）")
         }
 
         // 推后确认：远端必须真的指向本地这个提交
         val after = discoverRaw(base, remote.token, "receive-pack")
+        val nowSha = NativeGit.refSha(after, refName)?.trim().orEmpty()
+        onStep?.invoke("回读远端：${nowSha.ifBlank { "(没有这个引用)" }}")
         val mismatch = NativeGit.confirmPush(after, refName, localSha)?.trim().orEmpty()
         if (mismatch.isNotEmpty()) throw GitException("推送没有生效：$mismatch")
 

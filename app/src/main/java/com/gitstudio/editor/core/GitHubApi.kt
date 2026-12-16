@@ -209,6 +209,38 @@ class GitHubApi(private val defaultRepo: String = "Maxx-EX/GitStudio") {
         val createdAt: String
     )
 
+    data class RepoProbe(
+        val code: Int,
+        val body: String,
+        val privateRepo: Boolean,
+        val defaultBranch: String
+    )
+
+    /** 原样请求一条 API 路径，把状态码和正文都交回来（终端里用） */
+    fun rawGet(token: String, path: String): Pair<Int, String> {
+        val url = if (path.startsWith("http")) path else "https://api.github.com" + if (path.startsWith("/")) path else "/$path"
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("Authorization", "Bearer $token")
+            .addHeader("Accept", "application/vnd.github+json")
+            .addHeader("User-Agent", "GitStudio/Android")
+            .get()
+            .build()
+        return http.newCall(request).execute().use { resp -> resp.code to resp.body?.string().orEmpty() }
+    }
+
+    /** 语义化的仓库探针：不抛异常，把 200/404/403 都交回来 */
+    fun repoProbe(token: String, owner: String, repo: String): RepoProbe {
+        val (code, body) = rawGet(token, "/repos/$owner/$repo")
+        val obj = runCatching { JSONObject(body) }.getOrNull()
+        return RepoProbe(
+            code = code,
+            body = if (code == 200) "" else body,
+            privateRepo = obj?.optBoolean("private", false) ?: false,
+            defaultBranch = obj?.optString("default_branch").orEmpty()
+        )
+    }
+
     private fun apiGet(token: String, path: String): JSONObject {
         val request = Request.Builder()
             .url("https://api.github.com$path")

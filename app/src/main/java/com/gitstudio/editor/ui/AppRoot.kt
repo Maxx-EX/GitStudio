@@ -112,6 +112,7 @@ import com.gitstudio.editor.ui.screens.SettingsScreen
 import com.gitstudio.editor.ui.screens.SnapshotsScreen
 import com.gitstudio.editor.ui.screens.StatsScreen
 import com.gitstudio.editor.ui.screens.TodosScreen
+import com.gitstudio.editor.ui.screens.TerminalScreen
 import com.gitstudio.editor.ui.theme.GitTheme
 
 private data class Tab(val id: String, val label: String, val icon: ImageVector)
@@ -184,6 +185,7 @@ fun AppRoot(vm: MainViewModel) {
             "aiSessions" -> "对话"
             "todos" -> "待办扫描"
             "check" -> "项目体检"
+            "terminal" -> "终端"
             "patch" -> "改造"
             else -> ""
         }
@@ -297,6 +299,7 @@ fun AppRoot(vm: MainViewModel) {
                                         overlay = null
                                     }
                                     target == "branches" -> BranchesScreen(vm, state)
+                                    target == "terminal" -> TerminalScreen(vm, state)
                                     target == "ai" -> AiScreen(
                                         vm = vm,
                                         state = state,
@@ -335,6 +338,7 @@ fun AppRoot(vm: MainViewModel) {
                                         onOpenAi = { overlay = "ai" },
                                         onOpenRules = { overlay = "rules" },
                                         onOpenTodos = { overlay = "todos" },
+                                        onOpenTerminal = { overlay = "terminal" },
                                         onOpenCheck = { overlay = "check" },
                                         onSearch = { overlay = "search" }
                                     )
@@ -397,7 +401,7 @@ fun AppRoot(vm: MainViewModel) {
 }
 
 
-private const val CURRENT_VERSION = "0.34.0"
+private const val CURRENT_VERSION = "0.35.0"
 
 /** 更新弹窗：不用系统 AlertDialog，改成和主界面同一套玻璃卡片。 */
 @Composable

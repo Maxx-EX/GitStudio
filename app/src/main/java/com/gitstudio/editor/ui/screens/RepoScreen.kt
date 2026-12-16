@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.FactCheck
@@ -118,6 +119,7 @@ fun RepoScreen(
     onOpenAi: () -> Unit = {},
     onOpenRules: () -> Unit = {},
     onOpenTodos: () -> Unit = {},
+    onOpenTerminal: () -> Unit = {},
     onOpenCheck: () -> Unit = {},
     onSearch: () -> Unit = {}
 ) {
@@ -221,6 +223,7 @@ fun RepoScreen(
                 onSnapshots = onOpenSnapshots,
                 onSearch = onSearch,
                 onTodos = onOpenTodos,
+                onTerminal = onOpenTerminal,
                 onCheck = onOpenCheck,
                 onRules = onOpenRules,
                 onSettings = onOpenSettings,
@@ -898,6 +901,7 @@ private fun QuickActions(
     onSnapshots: () -> Unit,
     onSearch: () -> Unit,
     onTodos: () -> Unit,
+    onTerminal: () -> Unit,
     onCheck: () -> Unit,
     onRules: () -> Unit,
     onSettings: () -> Unit,
@@ -925,6 +929,7 @@ private fun QuickActions(
         Quick("项目搜索", Icons.Outlined.Search, palette.primaryDeep, palette.primarySoft) { onSearch() },
         Quick("项目列表", Icons.Outlined.FolderOpen, palette.secondary, palette.secondarySoft) { onCloseRepo() },
         Quick("待办扫描", Icons.Outlined.Checklist, palette.accent, palette.accentSoft) { onTodos() },
+        Quick("终端", Icons.Outlined.Terminal, palette.primaryDeep, palette.primarySoft) { onTerminal() },
         Quick("拦截规则", Icons.Outlined.Block, palette.primaryDeep, palette.primarySoft) { onRules() },
         Quick("项目体检", Icons.Outlined.FactCheck, palette.primaryDeep, palette.primarySoft) { onCheck() },
         Quick("复制路径", Icons.Outlined.ContentCopy, palette.textSecondary, palette.surfaceSunken) {
