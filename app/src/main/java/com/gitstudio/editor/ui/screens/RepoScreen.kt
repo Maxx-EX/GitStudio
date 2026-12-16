@@ -633,6 +633,45 @@ fun RepoScreen(
         item { Spacer(Modifier.height(24.dp)) }
     }
 
+    state.pullGuard?.let { guard ->
+        AlertDialog(
+            onDismissRequest = { vm.dismissPullGuard() },
+            title = { Text("拉取会覆盖本地改动") },
+            text = {
+                Column {
+                    Text(
+                        "本地有 ${guard.dirtyFiles} 个文件改动还没提交。拉取会把工作区对齐到远端，这些改动会被冲掉。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.text
+                    )
+                    if (guard.aheadCommits > 0) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "另外还有 ${guard.aheadCommits} 个本地提交没推送，拉取后会自动存成 backup/ 分支。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.warning
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "建议「先提交再拉」：改动会变成一次提交留在历史里，不丢东西。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { vm.commitThenPull() }) { Text("先提交再拉", color = palette.primaryDeep) }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { vm.pullForce() }) { Text("丢弃改动并拉", color = palette.danger) }
+                    TextButton(onClick = { vm.dismissPullGuard() }) { Text("取消") }
+                }
+            }
+        )
+    }
+
     if (state.ciLogLoading || state.ciLog.isNotBlank()) {
         AlertDialog(
             onDismissRequest = { vm.ciCloseLog() },

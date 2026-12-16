@@ -466,7 +466,7 @@ fun TerminalScreen(
     val fontSize = if (big) 12f else 10.5f
     val chips = remember {
         listOf(
-            "git status", "git log 5", "git push", "git reflog",
+            "git status", "git log 5", "git push", "git conflicts", "git reflog",
             "gh workflow list", "gh workflow doctor", "gh run list",
             "gh auth status", "gh repo view", "diagnose", "ls"
         )

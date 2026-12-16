@@ -74,6 +74,13 @@ data class OpPreview(
     val sample: List<Pair<Char, String>>
 )
 
+/** 拉取前的安全检查结果：本地改动 / 未推送提交，会让拉取覆盖掉东西 */
+data class PullGuard(
+    val dirtyFiles: Int,
+    val aheadCommits: Int,
+    val behindSha: String
+)
+
 data class UiState(
     val loading: Boolean = false,
     val busyLabel: String? = null,
@@ -144,6 +151,8 @@ data class UiState(
     val lastLightTheme: String = "LIGHT",
     /** 终端当前目录（shell 的 $PWD） */
     val termCwd: String = "",
+    /** 拉取被本地改动挡住时，弹出选择框 */
+    val pullGuard: PullGuard? = null,
     /** 命令历史，最新的在最后 */
     val termHistory: List<String> = emptyList(),
     /** 远程构建（GitHub Actions）最近几次运行 */
@@ -1169,15 +1178,70 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
 
-    fun pull() {
-        val remote = effectiveRemote()
+    fun pull() = pullInternal(force = false)
+
+    /** 用户在弹框里选了「丢弃本地改动，直接拉」 */
+    fun pullForce() {
+        _state.update { it.copy(pullGuard = null) }
+        pullInternal(force = true)
+    }
+
+    /** 弹框里选了「先提交再拉」 */
+    fun commitThenPull() {
+        _state.update { it.copy(pullGuard = null) }
+        viewModelScope.launch {
+            val path = repo()
+            val changes = _state.value.changes
+            if (changes.isNotEmpty()) {
+                _state.update { it.copy(loading = true, busyLabel = "正在提交…") }
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        changes.forEach { c -> runCatching { engine.stage(path, c.path) } }
+                        val (author, email) = settingsStore.identity(engine)
+                        engine.commit(path, "拉取前自动提交 " + stamp(), author, email)
+                    }.isSuccess
+                }
+                _state.update { it.copy(loading = false, busyLabel = null) }
+                if (!ok) {
+                    _state.update { it.copy(error = "自动提交失败，先手动处理改动") }
+                    refresh()
+                    return@launch
+                }
+                refresh()
+            }
+            pullInternal(force = false)
+        }
+    }
+
+    fun dismissPullGuard() {
+        _state.update { it.copy(pullGuard = null) }
+    }
+
+    private fun pullInternal(force: Boolean) {
+        val remote = projectRemote().let { if (it.url.isBlank()) effectiveRemote() else it }
         if (remote.url.isBlank()) {
             _state.update { it.copy(error = "先在设置里配置仓库地址与 Token") }
             return
         }
         val branch = _state.value.branch.ifBlank { remote.branch.ifBlank { "main" } }
+        // 拉取会把本地工作区对齐到远端：先看会不会冲掉东西
+        if (!force) {
+            val dirty = _state.value.changes.size
+            val ahead = aheadCount()
+            if (dirty > 0) {
+                _state.update {
+                    it.copy(
+                        pullGuard = PullGuard(dirty, ahead, ""),
+                        error = null
+                    )
+                }
+                return
+            }
+        }
+
         viewModelScope.launch {
-            _state.update { it.copy(loading = true, busyLabel = "正在拉取…") }
+            _state.update { it.copy(loading = true, busyLabel = "正在拉取…", error = null) }
+            if (force) termLog("$ git fetch --force ${remote.url}")
             var backupBranch = ""
             val result = withContext(Dispatchers.IO) {
                 runCatching {
@@ -1188,7 +1252,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         )
                         snapshotStore.prune(settingsStore.current.backupRetention)
                     }
-                    // 更新前把本地头存成一个备份分支，避免强制对齐时丢掉本地提交
                     backupBranch = runCatching { engine.backupBranch(repo()) }.getOrDefault("")
                     engine.fetch(repo(), remote, branch)
                 }
@@ -1218,6 +1281,53 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** 本地比远端多几个提交：在提交列表里找远端 sha 的位置就是领先数 */
+    private fun aheadCount(): Int {
+        val local = _state.value.commits.map { it.sha }
+        val remoteSha = _state.value.remoteSha
+        if (remoteSha.isBlank() || local.isEmpty()) return 0
+        val idx = local.indexOfFirst { it == remoteSha }
+        return if (idx < 0) 0 else idx
+    }
+
+    /** 扫描工作区里的冲突标记，列文件与行号 */
+    fun scanConflicts() {
+        viewModelScope.launch {
+            val path = repo()
+            val hits = withContext(Dispatchers.IO) {
+                runCatching {
+                    val root = File(path)
+                    val out = mutableListOf<Pair<String, List<Int>>>()
+                    root.walkTopDown()
+                        .onEnter { it.name != ".git" && it.name != "build" && it.name != "node_modules" && !it.name.startsWith(".") }
+                        .filter { it.isFile && it.length() < 2_000_000 }
+                        .forEach { f ->
+                            val text = runCatching { f.readText() }.getOrNull() ?: return@forEach
+                            if (!text.contains("<<<<<<<")) return@forEach
+                            val lines = text.lines()
+                            val marks = lines.indices.filter { i ->
+                                val t = lines[i]
+                                t.startsWith("<<<<<<<") || t.startsWith("=======") || t.startsWith(">>>>>>>")
+                            }.map { it + 1 }
+                            if (marks.isNotEmpty()) {
+                                out.add(f.relativeTo(root).path to marks.take(12))
+                            }
+                        }
+                    out
+                }.getOrDefault(emptyList())
+            }
+            if (hits.isEmpty()) {
+                showMessage("没有发现冲突标记")
+            } else {
+                termLog("$ git conflicts")
+                hits.forEach { (f, marks) ->
+                    termLog("· $f  标记行：${marks.joinToString(", ")}", 2)
+                }
+                termLog("在编辑器里删掉 <<<<<<< / ======= / >>>>>>> 三行并合并内容，然后提交", 1)
+                showMessage("发现 ${hits.size} 个文件带冲突标记，已列在终端")
+            }
+        }
+    }
 
     /**
      * 同步：先把远端拉到本地（有本地改动会先快照），再把本地推上去。
@@ -1828,6 +1938,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     withContext(Dispatchers.IO) { engine.createTag(path, name, null) }
                     termSay("已打标签 $name")
                     refresh()
+                }
+            }
+            "conflicts" -> {
+                scanConflicts()
+            }
+            "size", "du" -> {
+                val root = File(path)
+                suspend fun dirSize(f: File): Long = withContext(Dispatchers.IO) {
+                    f.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+                }
+                val gitDir = File(root, ".git")
+                val gitSize = if (gitDir.exists()) dirSize(gitDir) else 0L
+                val workSize = dirSize(root) - gitSize
+                fun human(b: Long): String = when {
+                    b >= 1024L * 1024 * 1024 -> String.format("%.2f GB", b / 1024.0 / 1024 / 1024)
+                    b >= 1024L * 1024 -> String.format("%.1f MB", b / 1024.0 / 1024)
+                    b >= 1024 -> String.format("%.0f KB", b / 1024.0)
+                    else -> "$b B"
+                }
+                termSay("仓库：${root.name}")
+                termSay("  .git  ${human(gitSize)}")
+                termSay("  工作区 ${human(workSize)}")
+                val big = withContext(Dispatchers.IO) {
+                    root.walkTopDown()
+                        .onEnter { it.name != ".git" && it.name != "build" && it.name != "node_modules" }
+                        .filter { it.isFile }
+                        .sortedByDescending { it.length() }
+                        .take(8)
+                        .map { it.relativeTo(root).path to it.length() }
+                        .toList()
+                }
+                if (big.isNotEmpty()) {
+                    termSay("最大的文件：")
+                    big.forEach { (f, len) -> termSay("  ${human(len)}\t$f") }
                 }
             }
             "reflog" -> {
@@ -3946,6 +4090,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ------------------------------------------------------------------
     // 工具
     // ------------------------------------------------------------------
+
+    private fun stamp(): String =
+        java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.US).format(java.util.Date())
 
     private fun repo(): String = _state.value.repoPath
 
