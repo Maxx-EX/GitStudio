@@ -973,7 +973,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             result.onSuccess { msg ->
                 finishPush(msg)
-                verifyPushed(current.headSha, current.branch)
                 refresh()
             }.onFailure { e ->
                 val text = e.message ?: "推送失败"
@@ -1140,6 +1139,66 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update {
                     it.copy(loading = false, busyLabel = null, error = e.message ?: "拉取失败")
                 }
+            }
+        }
+    }
+
+
+    /**
+     * 同步：先把远端拉到本地（有本地改动会先快照），再把本地推上去。
+     * 手机上最常见的就是「拉一下再推一下」，合成一个按钮少点一次。
+     */
+    fun sync() {
+        val remote = effectiveRemote()
+        if (remote.url.isBlank()) {
+            _state.update { it.copy(error = "还没有远程地址：先在设置里配 Token，推送时会自动建仓") }
+            return
+        }
+        if (_state.value.loading) return
+        val branch = _state.value.branch.ifBlank { remote.branch.ifBlank { "main" } }
+        viewModelScope.launch {
+            _state.update { it.copy(loading = true, busyLabel = "正在拉取…", error = null) }
+            val pulled = withContext(Dispatchers.IO) {
+                runCatching {
+                    runCatching {
+                        snapshotStore.create(
+                            File(repo()), "同步前自动备份", commitCount = engine.commitCount(repo()),
+                            branch = branch
+                        )
+                        snapshotStore.prune(settingsStore.current.backupRetention)
+                    }
+                    engine.fetch(repo(), remote, branch)
+                }
+            }
+            pulled.onFailure { e ->
+                _state.update {
+                    it.copy(loading = false, busyLabel = null, error = "同步中断（拉取）：${e.message ?: "失败"}")
+                }
+                return@launch
+            }
+            val fetched = pulled.getOrThrow()
+            _state.update {
+                it.copy(
+                    busyLabel = "正在推送…",
+                    remoteSha = fetched.sha,
+                    remoteCheckedAt = System.currentTimeMillis()
+                )
+            }
+            val pushed = withContext(Dispatchers.IO) {
+                runCatching { engine.push(repo(), remote, branch) }
+            }
+            pushed.onSuccess { msg ->
+                finishPush("已同步：${if (fetched.upToDate) "本地本来就是最新" else "收到 ${fetched.sha.take(7)}"}；$msg")
+                refresh()
+            }.onFailure { e ->
+                _state.update {
+                    it.copy(
+                        loading = false,
+                        busyLabel = null,
+                        error = "拉取成功，推送失败：${e.message ?: "失败"}"
+                    )
+                }
+                refresh()
             }
         }
     }

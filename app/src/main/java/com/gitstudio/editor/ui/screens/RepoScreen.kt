@@ -557,6 +557,12 @@ fun RepoScreen(
                         color = if (state.remoteUrl.isBlank()) palette.textTertiary else palette.textSecondary
                     )
                     if (state.remoteUrl.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "浏览器里若显示 Access restricted，是网页侧被限制，不影响推送；仓库在不在以上面「GitHub 仓库」卡的 API 结果为准。",
+                            fontSize = 9.5.sp,
+                            color = palette.textTertiary
+                        )
                         Spacer(Modifier.height(6.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             TextButton(
@@ -776,6 +782,15 @@ private fun HeaderCard(
                 Icon(Icons.Outlined.ArrowDownward, null, Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("拉取", fontSize = 13.sp)
+            }
+            OutlinedButton(
+                onClick = { vm.sync() },
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+            ) {
+                Icon(Icons.Outlined.Refresh, null, Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("同步", fontSize = 13.sp)
             }
             OutlinedButton(
                 onClick = { vm.refresh() },
