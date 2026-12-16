@@ -126,6 +126,11 @@ data class UiState(
     val remoteSha: String = "",
     val remoteCheckedAt: Long = 0,
     val remoteChecking: Boolean = false,
+    /** 设置里配的远程仓库 owner/name；空表示还没配 */
+    val remoteSlug: String = "",
+    val remoteHasToken: Boolean = false,
+    /** 推送后向 GitHub 确认过仓库存在：null=没查过 */
+    val remoteVerified: Boolean? = null,
     /** 远程构建（GitHub Actions）最近几次运行 */
     val ciRuns: List<com.gitstudio.editor.core.GitHubApi.CiRun> = emptyList(),
     val ciLoading: Boolean = false,
@@ -136,7 +141,19 @@ data class UiState(
     val ciLogTitle: String = "",
     val ciLogLoading: Boolean = false,
     /** 最近一次下载到本机的产物路径 */
-    val ciArtifactPath: String = ""
+    val ciArtifactPath: String = "",
+    /** 当前项目实际使用的远程地址（可能来自本项目，也可能是全局默认） */
+    val remoteUrl: String = "",
+    /** true = 这个地址是给本项目单独记的 */
+    val remoteOwn: Boolean = false,
+    /** GitHub 账号诊断：Token 属于谁、有哪些 scope */
+    val ghLogin: String = "",
+    val ghScopes: String = "",
+    val ghCanCreate: Boolean = false,
+    val ghBusy: Boolean = false,
+    val ghNote: String = "",
+    /** 当前项目实际的远程仓库在 GitHub 上是否存在 */
+    val ghRepoExists: Boolean? = null
 ) {
     /** null = 还没检查过；true/false = 远端是否存在更新的提交。 */
     val remoteBehind: Boolean? get() = when {
@@ -156,6 +173,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val snapshotStore = SnapshotStore(app)
     private val updateChecker = com.gitstudio.editor.core.UpdateChecker()
     private val workspaceStore = WorkspaceStore(app)
+    private val repoRemoteStore = com.gitstudio.editor.data.RepoRemoteStore(app)
     private val aiSessionStore = AiSessionStore(app)
     private val ai = AiAssistant()
     private var lastAutoBackupAt = 0L
@@ -163,6 +181,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var pushAfterCommit = false
     private var lastAutoCommitCount = -1
     private var aiJob: Job? = null
+
+    /** 当前项目的有效远程：优先用本项目自己记的地址，没有再退回全局设置 */
+    private fun effectiveRemote(): RemoteConfig {
+        val global = settingsStore.current.remote
+        val own = repoRemoteStore.get(_state.value.repoPath) ?: return global
+        return global.copy(
+            url = own.first,
+            branch = own.second.ifBlank { global.branch }
+        )
+    }
+
+    /** 把地址记到当前项目名下（同时更新全局那份，方便设置页显示） */
+    private fun rememberRemote(url: String, branch: String = "", path: String? = null) {
+        val target = path ?: _state.value.repoPath
+        if (target.isNotBlank()) repoRemoteStore.put(target, url, branch)
+        // 只记在本项目名下：以前这里顺手写全局设置，导致 A 项目建完仓后
+        // B 项目推送会跟着推到 A 的仓库，看起来就是「推成功了但我的仓库还是没有」
+        _state.update { it.copy(remoteUrl = url, remoteOwn = true) }
+    }
+
+    /** 某个项目实际会推向哪个地址 */
+    private fun remoteUrlFor(path: String): String =
+        repoRemoteStore.get(path)?.first ?: settingsStore.current.remote.url
+
+    /** 清掉本项目自己的地址，回到全局设置里的那个 */
+    fun clearRepoRemote() {
+        val path = _state.value.repoPath
+        if (path.isBlank()) return
+        repoRemoteStore.clear(path)
+        _state.update {
+            it.copy(remoteUrl = settingsStore.current.remote.url, remoteOwn = false)
+        }
+        showMessage("已清掉本项目的远程地址，回到设置里的默认地址")
+    }
 
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -190,6 +242,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             startAutoBackupLoop()
             workspaceStore.list().firstOrNull()?.let { openRepo(it.path, silent = true) }
             checkAppUpdate(silent = true)
+            syncRemoteInfo()
         }
     }
 
@@ -271,6 +324,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         diffs = emptyMap()
                     )
                 }
+                _state.update {
+                    it.copy(
+                        remoteUrl = remoteUrlFor(loaded.path),
+                        remoteOwn = repoRemoteStore.get(loaded.path) != null
+                    )
+                }
+                syncRemoteInfo()
                 maybeAutoSnapshot(loaded.path, loaded.branch, loaded.count)
                 if (!silent) showMessage("已打开 ${File(loaded.path).name}")
                 // 打开仓库时静默对一次远端，状态条直接显示「有更新」而不是等用户去点
@@ -386,9 +446,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         if (user.isBlank()) throw e
                         "https://github.com/$user/${githubApi.sanitizeRepoName(remoteName)}.git"
                     }
-                    settingsStore.update {
-                        it.copy(remote = it.remote.copy(url = url, token = token, branch = branch))
-                    }
+                    settingsStore.update { it.copy(remote = it.remote.copy(token = token)) }
+                    rememberRemote(url, branch, path)
                     _state.update { it.copy(busyLabel = "正在推送首个提交…") }
                     engine.push(path, RemoteConfig(url = url, token = token, branch = branch), branch)
                     url
@@ -437,8 +496,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             result.onSuccess { (path, fetched) ->
                 settingsStore.update {
-                    it.copy(remote = it.remote.copy(url = url, token = if (token.isNotBlank()) token else it.remote.token, branch = branch))
+                    it.copy(remote = it.remote.copy(token = if (token.isNotBlank()) token else it.remote.token))
                 }
+                repoRemoteStore.put(path, url, branch)
                 _state.update { it.copy(loading = false, busyLabel = null) }
                 openRepo(path)
                 showMessage(
@@ -523,7 +583,161 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** 把设置里的远程信息同步进界面状态，避免界面显示「还没检查」却其实没配 */
+    private fun syncRemoteInfo() {
+        val remote = effectiveRemote()
+        val slug = com.gitstudio.editor.core.parseGitHubSlug(remote.url)
+        _state.update {
+            it.copy(
+                remoteSlug = slug?.let { (o, r) -> "$o/$r" }.orEmpty(),
+                remoteHasToken = remote.token.isNotBlank()
+            )
+        }
+    }
+
+
+    // ------------------------------------------------------------------
+    // GitHub 账号 / 建仓（全部走 API，不依赖网页）
+    // ------------------------------------------------------------------
+
+    /** 诊断：Token 属于谁、能不能建仓、目标仓库在不在 */
+    fun ghProbe(silent: Boolean = false) {
+        val token = effectiveRemote().token.ifBlank { settingsStore.current.remote.token }
+        if (token.isBlank()) {
+            if (!silent) _state.update { it.copy(ghNote = "设置里还没填 GitHub Token") }
+            return
+        }
+        if (_state.value.ghBusy) return
+        viewModelScope.launch {
+            _state.update { it.copy(ghBusy = true, ghNote = "正在问 GitHub…") }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val acc = githubApi.account(token)
+                    val url = effectiveRemote().url
+                    val slug = com.gitstudio.editor.core.parseGitHubSlug(url)
+                    val exists = slug?.let {
+                        githubApi.repoExists(token, it.first, it.second)
+                    }
+                    Triple(acc, slug?.let { "${it.first}/${it.second}" }, exists)
+                }
+            }
+            result.onSuccess { (acc, slug, exists) ->
+                _state.update {
+                    it.copy(
+                        ghBusy = false,
+                        ghLogin = acc.login,
+                        ghScopes = acc.scopes,
+                        ghCanCreate = acc.canCreateRepo,
+                        ghRepoExists = exists,
+                        ghNote = when {
+                            slug == null -> "还没配远程仓库：点「建仓并推送」会在 ${acc.login} 下建一个"
+                            exists == true -> "$slug 已存在"
+                            exists == false -> "$slug 在 GitHub 上不存在（可能是别人的地址，或没权限）"
+                            else -> "读不到仓库状态"
+                        }
+                    )
+                }
+            }.onFailure { e ->
+                _state.update {
+                    it.copy(ghBusy = false, ghNote = if (silent) "" else (e.message ?: "读取失败"))
+                }
+            }
+        }
+    }
+
+    /** 纯 API 建仓 + 推送：名字取本地目录名，建在你自己的账号下 */
+    fun ghCreateAndPush() {
+        val token = effectiveRemote().token.ifBlank { settingsStore.current.remote.token }
+        if (token.isBlank()) {
+            _state.update { it.copy(ghNote = "先填 GitHub Token（Settings → 远程）") }
+            return
+        }
+        val path = repo()
+        if (path.isBlank()) {
+            _state.update { it.copy(ghNote = "先打开一个仓库") }
+            return
+        }
+        if (_state.value.ghBusy) return
+        val name = githubApi.sanitizeRepoName(File(path).name)
+        viewModelScope.launch {
+            _state.update { it.copy(ghBusy = true, ghNote = "正在创建 $name…") }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val url = runCatching { githubApi.createRepo(token, name, true) }
+                        .getOrElse { e ->
+                            // 已经有了就直接用，不再重复建
+                            if ((e.message ?: "").contains("已存在")) {
+                                val login = githubApi.currentLogin(token)
+                                if (login.isBlank()) throw e
+                                "https://github.com/$login/$name.git"
+                            } else throw e
+                        }
+                    rememberRemote(url, _state.value.branch.ifBlank { "main" }, path)
+                    url
+                }
+            }
+            result.onSuccess { url ->
+                _state.update { it.copy(ghBusy = false, ghNote = "仓库就绪：${url.removePrefix("https://github.com/").removeSuffix(".git")}") }
+                refresh()
+                ghProbe(silent = true)
+                push()
+            }.onFailure { e ->
+                _state.update { it.copy(ghBusy = false, ghNote = e.message ?: "建仓失败") }
+            }
+        }
+    }
+
+    /**
+     * 把仓库从应用私有目录搬到 /storage/emulated/0/GitStudio 下。
+     * 早期外部存储不可写时会退到私有目录，后来权限给了，文件还留在旧位置。
+     */
+    fun moveRepoToPublic() {
+        val from = File(repo())
+        if (!from.isDirectory) {
+            _state.update { it.copy(error = "当前仓库目录不存在") }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(loading = true, busyLabel = "正在迁移到公共目录…") }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val root = File(android.os.Environment.getExternalStorageDirectory(), "GitStudio")
+                    root.mkdirs()
+                    val probe = File(root, ".probe")
+                    probe.writeText("ok")
+                    probe.delete()
+                    val target = File(root, from.name)
+                    if (target.absolutePath == from.absolutePath) throw GitException("已经在公共目录了")
+                    target.mkdirs()
+                    from.copyRecursively(target, overwrite = true)
+                    target.absolutePath
+                }
+            }
+            result.onSuccess { newPath ->
+                val oldPath = repo()
+                val url = repoRemoteStore.get(oldPath)?.first
+                val branch = repoRemoteStore.get(oldPath)?.second.orEmpty()
+                repoRemoteStore.clear(oldPath)
+                if (!url.isNullOrBlank()) repoRemoteStore.put(newPath, url, branch)
+                workspaceStore.remove(oldPath)
+                workspaceStore.touch(newPath, _state.value.branch, _state.value.commitCount)
+                _state.update { it.copy(loading = false, busyLabel = null) }
+                openRepo(newPath)
+                showMessage("已迁到 $newPath（旧目录保留，确认无误后可手动删）")
+            }.onFailure { e ->
+                _state.update {
+                    it.copy(
+                        loading = false,
+                        busyLabel = null,
+                        error = "迁移失败：${e.message ?: "外部存储不可写"}（先在系统设置里给「所有文件访问权限」）"
+                    )
+                }
+            }
+        }
+    }
+
     fun refresh() {
+        syncRemoteInfo()
         val path = _state.value.repoPath
         if (path.isEmpty()) return
         viewModelScope.launch {
@@ -716,7 +930,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun push() {
         val current = _state.value
-        val remote = settingsStore.current.remote
+        val remote = effectiveRemote()
         val token = remote.token.ifBlank { settingsStore.current.remote.token }
         if (current.commitCount == 0) {
             _state.update { it.copy(error = "还没有提交，没有东西可推") }
@@ -734,14 +948,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val created = withContext(Dispatchers.IO) {
                     runCatching {
                         val url = githubApi.createRepo(token, localName, true)
-                        settingsStore.update { st -> st.copy(remote = st.remote.copy(url = url, token = token)) }
+                        settingsStore.update { st -> st.copy(remote = st.remote.copy(token = token)) }
                         _state.update { it.copy(busyLabel = "仓库已建好，正在推送…") }
                         val cfg = RemoteConfig(url = url, token = token, branch = current.branch)
                         url to engine.push(repo(), cfg, current.branch)
                     }
                 }
                 created.onSuccess { (url, msg) ->
-                    settingsStore.update { st -> st.copy(remote = st.remote.copy(url = url, token = token)) }
+                    rememberRemote(url, current.branch)
                     finishPush("已在 GitHub 创建 ${url.substringAfterLast('/').removeSuffix(".git")} 并推送。$msg")
                     refresh()
                 }.onFailure { e ->
@@ -759,6 +973,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             result.onSuccess { msg ->
                 finishPush(msg)
+                verifyPushed(current.headSha, current.branch)
                 refresh()
             }.onFailure { e ->
                 val text = e.message ?: "推送失败"
@@ -772,9 +987,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                 ?: ("" to File(repo()).name.ifBlank { "gitstudio-project" })
                             _state.update { it.copy(busyLabel = "远程不存在，正在 GitHub 创建 ${slug.second}…") }
                             val cloneUrl = githubApi.createRepo(token, slug.second, true)
-                            settingsStore.update { st ->
-                                st.copy(remote = st.remote.copy(url = cloneUrl, token = token))
-                            }
+                            settingsStore.update { st -> st.copy(remote = st.remote.copy(token = token)) }
+                            rememberRemote(cloneUrl, current.branch)
                             _state.update { it.copy(busyLabel = "仓库已创建，正在推送…") }
                             val msg = engine.push(repo(), remote.copy(url = cloneUrl, token = token), current.branch)
                             Triple(slug.first, cloneUrl, msg)
@@ -813,6 +1027,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * 推送完成后回读远端头：接口说成功、远端却还是别的提交，说明地址指到了另一个仓库。
+     * 这类「说推成功了但账号里没有」只能靠回读发现。
+     */
+    private fun verifyPushed(localSha: String, branch: String) {
+        if (localSha.isBlank()) return
+        val remote = effectiveRemote()
+        viewModelScope.launch {
+            val head = withContext(Dispatchers.IO) {
+                runCatching { engine.remoteHead(remote, branch) }.getOrNull()
+            }
+            if (!head.isNullOrBlank() && head != localSha) {
+                _state.update {
+                    it.copy(
+                        error = "推送报告成功，但远端 $branch 仍然是 ${head.take(7)}，不是本地的 ${localSha.take(7)}。" +
+                            "说明这个地址指向的是另一个仓库：${remote.url}，去「远程地址」里改成你自己的仓库"
+                    )
+                }
+            }
+        }
+    }
+
     private fun finishPush(msg: String) {
         _state.update {
             it.copy(
@@ -823,6 +1059,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         showMessage(msg)
+        // 推完去 GitHub 看一眼仓库到底在不在：接口说成功但仓库不存在的情况要能立刻暴露
+        val remote = settingsStore.current.remote
+        val slug = com.gitstudio.editor.core.parseGitHubSlug(remote.url)
+        val token = remote.token
+        if (slug != null && token.isNotBlank()) {
+            viewModelScope.launch {
+                val exists = withContext(Dispatchers.IO) {
+                    runCatching { githubApi.repoExists(token, slug.first, slug.second) }.getOrDefault(false)
+                }
+                _state.update { it.copy(remoteVerified = exists, remoteSlug = "${slug.first}/${slug.second}") }
+                if (!exists) {
+                    showMessage("推送到 ${slug.first}/${slug.second} 了，但 API 读不到这个仓库：检查 Token 是否有该仓库权限")
+                }
+            }
+        }
     }
 
     /** 从 https://github.com/owner/repo.git 里取出 owner 和 repo */
@@ -838,8 +1089,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return parts[0] to parts[1]
     }
 
+
     fun pull() {
-        val remote = settingsStore.current.remote
+        val remote = effectiveRemote()
         if (remote.url.isBlank()) {
             _state.update { it.copy(error = "先在设置里配置仓库地址与 Token") }
             return
@@ -888,7 +1140,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun checkRemoteUpdate(silent: Boolean = false) {
-        val remote = settingsStore.current.remote
+        val remote = effectiveRemote()
         if (remote.url.isBlank()) {
             _state.update { it.copy(error = "先在设置里配置仓库地址与 Token") }
             return
@@ -929,7 +1181,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 当前配置对应的 GitHub 仓库；不是 github 地址或没 Token 返回 null */
     private fun ciTarget(): Triple<String, String, String>? {
-        val remote = settingsStore.current.remote
+        val remote = effectiveRemote()
         val token = remote.token.ifBlank { settingsStore.current.remote.token }
         if (token.isBlank()) return null
         val slug = com.gitstudio.editor.core.parseGitHubSlug(remote.url) ?: return null
@@ -1113,7 +1365,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Fork 当前仓库到自己的账号，随后推送就会落到 fork 上 */
     fun forkCurrentRepo() {
-        val remote = settingsStore.current.remote
+        val remote = effectiveRemote()
         val slug = com.gitstudio.editor.core.parseGitHubSlug(remote.url)
         if (slug == null) {
             _state.update { it.copy(error = "当前 remote 不是 GitHub 地址，先在设置里配置") }
@@ -1139,7 +1391,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun testConnection() {
-        val remote = settingsStore.current.remote
+        val remote = effectiveRemote()
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching { engine.testConnection(remote) }

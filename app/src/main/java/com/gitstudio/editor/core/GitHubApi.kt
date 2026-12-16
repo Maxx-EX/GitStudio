@@ -66,6 +66,18 @@ class GitHubApi(private val defaultRepo: String = "Maxx-EX/GitStudio") {
         }.getOrNull()
     }
 
+    /** 这个仓库在不在（推送后用来确认「是真的建成功了」） */
+    fun repoExists(token: String, owner: String, repo: String): Boolean = runCatching {
+        val request = Request.Builder()
+            .url("https://api.github.com/repos/$owner/$repo")
+            .addHeader("Authorization", "Bearer $token")
+            .addHeader("Accept", "application/vnd.github+json")
+            .addHeader("User-Agent", "GitStudio/Android")
+            .get()
+            .build()
+        http.newCall(request).execute().use { it.code == 200 }
+    }.getOrDefault(false)
+
     /** GitHub 仓库名只认 ASCII 字母数字和 . _ -，别的字符一律换成 - */
     fun sanitizeRepoName(name: String): String = name.trim()
         .replace(Regex("[^A-Za-z0-9._-]"), "-")
@@ -87,6 +99,35 @@ class GitHubApi(private val defaultRepo: String = "Maxx-EX/GitStudio") {
             JSONObject(resp.body?.string().orEmpty()).optString("login")
         }
     }.getOrDefault("")
+
+
+    /** 账号诊断：这个 Token 是谁的、有哪些权限、能不能建仓 */
+    data class Account(val login: String, val scopes: String) {
+        /** classic token 才带 scope；fine-grained token 这里是空串 */
+        val classic: Boolean get() = scopes.isNotBlank()
+        val canCreateRepo: Boolean
+            get() = scopes.isBlank() || scopes.split(',').map { it.trim() }.contains("repo")
+    }
+
+    fun account(token: String): Account {
+        val request = Request.Builder()
+            .url("https://api.github.com/user")
+            .addHeader("Authorization", "Bearer $token")
+            .addHeader("Accept", "application/vnd.github+json")
+            .addHeader("User-Agent", "GitStudio/Android")
+            .get()
+            .build()
+        http.newCall(request).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (resp.code == 401) throw GitException("Token 无效（401），重新生成一个")
+            if (!resp.isSuccessful) throw GitException("读账号失败（HTTP ${resp.code}）")
+            val obj = JSONObject(body)
+            return Account(
+                login = obj.optString("login"),
+                scopes = resp.header("x-oauth-scopes").orEmpty()
+            )
+        }
+    }
 
     /** 在我的账号下建一个空仓库，返回 clone 地址（https） */
     fun createRepo(token: String, name: String, isPrivate: Boolean = true): String {

@@ -196,13 +196,8 @@ fun AppRoot(vm: MainViewModel) {
                             Text("完成", color = palette.primaryDeep)
                         }
                     } else {
-                        BarIcon(
-                            Icons.Outlined.Settings,
-                            "设置",
-                            enabled = true,
-                            tint = palette.textSecondary,
-                            onClick = { overlay = "settings" }
-                        )
+                        // 齿轮在右上角浮动，这里同样只留出空位
+                        Spacer(Modifier.width(44.dp))
                     }
                 }
             } else {
@@ -212,7 +207,8 @@ fun AppRoot(vm: MainViewModel) {
                     hasRepo = state.hasRepo,
                     onStats = { overlay = "stats" },
                     onAi = { overlay = "ai" },
-                    onSearch = { overlay = "search" }
+                    onSearch = { overlay = "search" },
+                    onSettings = { overlay = "settings" }
                 )
             }
         }
@@ -353,53 +349,39 @@ fun AppRoot(vm: MainViewModel) {
                 }
             }
 
-            // 固定设置入口：脱离顶栏布局，直接锚在屏幕右上角，横竖屏/平板都不动
-            // 固定设置入口：直接锚在屏幕右上角，不参与顶栏/侧栏任何布局
-            if (overlay == null) {
+            // 全局唯一的设置入口：永远贴屏幕右上角，任何页面都不换地方
+            if (overlay != "settings") {
                 Box(
                     Modifier
                         .align(Alignment.TopEnd)
                         .statusBarsPadding()
-                        .padding(top = 2.dp, end = 8.dp)
-                ) {
-                    val gearInteraction = remember { MutableInteractionSource() }
-                    val gearPressed by gearInteraction.collectIsPressedAsState()
-                    val gearScale by animateFloatAsState(
-                        if (gearPressed) 0.9f else 1f,
-                        tween(110),
-                        label = "gearScale"
-                    )
-                    Box(
-                        Modifier
-                            .size(44.dp)
-                            .graphicsLayer {
-                                scaleX = gearScale
-                                scaleY = gearScale
-                            }
-                            .shadow(if (gearPressed) 3.dp else 9.dp, CircleShape)
-                            .clip(CircleShape)
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(
-                                        Color.White.copy(alpha = 0.94f),
-                                        palette.surfaceRaised.copy(alpha = 0.88f)
-                                    )
+                        .padding(top = 8.dp, end = 12.dp)
+                        .size(44.dp)
+                        .shadow(
+                            12.dp,
+                            CircleShape,
+                            ambientColor = palette.primary.copy(alpha = 0.22f),
+                            spotColor = palette.primary.copy(alpha = 0.28f)
+                        )
+                        .clip(CircleShape)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.White.copy(alpha = 0.92f),
+                                    palette.primarySoft.copy(alpha = 0.95f)
                                 )
                             )
-                            .border(1.dp, Color.White.copy(alpha = 0.9f), CircleShape)
-                            .clickable(
-                                interactionSource = gearInteraction,
-                                indication = null
-                            ) { overlay = "settings" },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            Icons.Outlined.Settings,
-                            "设置",
-                            tint = palette.primaryDeep,
-                            modifier = Modifier.size(20.dp)
                         )
-                    }
+                        .border(1.dp, Color.White.copy(alpha = 0.9f), CircleShape)
+                        .clickable { overlay = "settings" },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Outlined.Settings,
+                        "设置",
+                        tint = palette.primaryDeep,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
 
@@ -415,7 +397,7 @@ fun AppRoot(vm: MainViewModel) {
 }
 
 
-private const val CURRENT_VERSION = "0.31.0"
+private const val CURRENT_VERSION = "0.32.0"
 
 /** 更新弹窗：不用系统 AlertDialog，改成和主界面同一套玻璃卡片。 */
 @Composable
@@ -713,7 +695,8 @@ private fun MainBar(
     hasRepo: Boolean,
     onStats: () -> Unit,
     onAi: () -> Unit,
-    onSearch: () -> Unit
+    onSearch: () -> Unit,
+    onSettings: () -> Unit
 ) {
     val palette = GitTheme.palette
     Box(
@@ -726,7 +709,7 @@ private fun MainBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 56.dp, top = 6.dp, bottom = 6.dp),
+                .padding(start = 16.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -761,6 +744,8 @@ private fun MainBar(
             BarIcon(Icons.Outlined.AutoAwesome, "助手", enabled = true, tint = palette.primaryDeep, onClick = onAi)
             Spacer(Modifier.width(5.dp))
             BarIcon(Icons.Outlined.Insights, "统计", enabled = hasRepo, tint = palette.textSecondary, onClick = onStats)
+            // 设置由全局浮动按钮统一提供，这里只留出位置，避免两个齿轮打架
+            Spacer(Modifier.width(52.dp))
         }
     }
 }

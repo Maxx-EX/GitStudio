@@ -143,7 +143,13 @@ fun RepoScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            HeaderCard(state, vm, onBackToList, onRequestUpdate = { pendingUpdate = true })
+            HeaderCard(
+                state = state,
+                vm = vm,
+                onBack = onBackToList,
+                onOpenSettings = onOpenSettings,
+                onRequestUpdate = { pendingUpdate = true }
+            )
         }
 
         item {
@@ -421,6 +427,154 @@ fun RepoScreen(
                     ) {
                         Text("复制路径", fontSize = 11.sp, color = palette.primaryDeep)
                     }
+                    if (state.repoPath.contains("/files/projects/")) {
+                        TextButton(
+                            onClick = { vm.moveRepoToPublic() },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text("迁到公共目录", fontSize = 11.sp, color = palette.warning)
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            val uri2 = androidx.compose.ui.platform.LocalUriHandler.current
+            SectionCard(
+                title = "GitHub 仓库",
+                subtitle = "直接调 API，不看网页",
+                trailing = {
+                    TextButton(
+                        onClick = { vm.ghProbe() },
+                        enabled = !state.ghBusy,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text(if (state.ghBusy) "查询中…" else "检查", fontSize = 11.sp, color = palette.primaryDeep)
+                    }
+                }
+            ) {
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "账号",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textTertiary
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            state.ghLogin.ifBlank { "还没查" },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.text,
+                            fontFamily = FontFamily.Monospace
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        if (state.ghScopes.isNotBlank()) {
+                            Pill(
+                                if (state.ghCanCreate) "可建仓" else "缺 repo",
+                                if (state.ghCanCreate) palette.secondary else palette.danger,
+                                if (state.ghCanCreate) palette.secondarySoft else palette.surfaceSunken
+                            )
+                        } else if (state.ghLogin.isNotBlank()) {
+                            Pill("fine-grained", palette.textSecondary, palette.surfaceSunken)
+                        }
+                    }
+                    if (state.ghScopes.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "scope：${state.ghScopes}",
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = palette.textTertiary
+                        )
+                    }
+                    if (state.ghNote.isNotBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            state.ghNote,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (state.ghRepoExists == false) palette.warning else palette.textSecondary
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { vm.ghCreateAndPush() },
+                            enabled = !state.ghBusy,
+                            shape = RoundedCornerShape(11.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = palette.primary),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp)
+                        ) {
+                            Icon(Icons.Outlined.Add, null, Modifier.size(15.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("建仓并推送", fontSize = 12.sp)
+                        }
+                        TextButton(
+                            onClick = { vm.push() },
+                            enabled = !state.ghBusy,
+                            shape = RoundedCornerShape(11.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text("只推送", fontSize = 12.sp, color = palette.primaryDeep)
+                        }
+                        if (state.remoteUrl.isNotBlank()) {
+                            TextButton(
+                                onClick = {
+                                    uri2?.openUri(state.remoteUrl.removeSuffix(".git"))
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                            ) {
+                                Text("打开", fontSize = 12.sp, color = palette.textSecondary)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+            SectionCard(
+                title = "远程地址",
+                subtitle = when {
+                    state.remoteUrl.isBlank() -> "还没有配置"
+                    state.remoteOwn -> "这个项目专用"
+                    else -> "来自全局设置"
+                },
+                trailing = {
+                    if (state.remoteUrl.isNotBlank() && state.remoteOwn) {
+                        TextButton(onClick = { vm.clearRepoRemote() }) {
+                            Text("清掉", fontSize = 11.sp, color = palette.danger)
+                        }
+                    }
+                }
+            ) {
+                Column {
+                    Text(
+                        state.remoteUrl.ifBlank { "未设置：推送时会按项目名在 GitHub 建一个" },
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = if (state.remoteUrl.isBlank()) palette.textTertiary else palette.textSecondary
+                    )
+                    if (state.remoteUrl.isNotBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(
+                                onClick = {
+                                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(state.remoteUrl))
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text("复制地址", fontSize = 11.sp, color = palette.primaryDeep)
+                            }
+                            TextButton(
+                                onClick = { vm.checkRemoteUpdate() },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text("比对远端", fontSize = 11.sp, color = palette.primaryDeep)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -522,6 +676,7 @@ private fun HeaderCard(
     state: UiState,
     vm: MainViewModel,
     onBack: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
     onRequestUpdate: () -> Unit = {}
 ) {
     val palette = GitTheme.palette
@@ -594,6 +749,7 @@ private fun HeaderCard(
                     color = palette.textTertiary
                 )
             }
+            // 设置按钮由全局浮动齿轮负责（永远在屏幕右上），这里不再重复放一个
         }
 
         Spacer(Modifier.height(16.dp))
@@ -631,12 +787,17 @@ private fun HeaderCard(
         }
 
         Spacer(Modifier.height(12.dp))
-        RemoteStatusRow(state, vm, onRequestUpdate)
+        RemoteStatusRow(state, vm, onOpenSettings, onRequestUpdate)
     }
 }
 
 @Composable
-private fun RemoteStatusRow(state: UiState, vm: MainViewModel, onRequestUpdate: () -> Unit = {}) {
+private fun RemoteStatusRow(
+    state: UiState,
+    vm: MainViewModel,
+    onOpenSettings: () -> Unit = {},
+    onRequestUpdate: () -> Unit = {}
+) {
     val palette = GitTheme.palette
     val behind = state.remoteBehind
     val dotColor = when {
@@ -645,11 +806,15 @@ private fun RemoteStatusRow(state: UiState, vm: MainViewModel, onRequestUpdate: 
         behind == false -> palette.secondary
         else -> palette.textTertiary
     }
+    val hasRemote = state.remoteSlug.isNotBlank()
     val text = when {
-        state.remoteChecking -> "正在检查远端…"
+        !hasRemote && state.remoteHasToken -> "还没配远程仓库：推送时会自动在 GitHub 建一个"
+        !hasRemote -> "还没配远程仓库：设置里填个 Token，推送时自动建"
+        state.remoteChecking -> "正在检查 ${state.remoteSlug}…"
+        state.remoteVerified == false -> "${state.remoteSlug} 读不到（检查 Token 权限）"
         behind == true -> "远端有新提交 ${state.remoteSha.take(7)}"
-        behind == false -> "远端已是最新"
-        else -> "还没检查远端更新"
+        behind == false -> "${state.remoteSlug} 已是最新"
+        else -> "${state.remoteSlug} · 还没检查"
     }
 
     Row(
@@ -683,6 +848,15 @@ private fun RemoteStatusRow(state: UiState, vm: MainViewModel, onRequestUpdate: 
                 Icon(Icons.Outlined.CloudDownload, null, Modifier.size(15.dp), tint = palette.warning)
                 Spacer(Modifier.width(4.dp))
                 Text("更新", fontSize = 12.sp, color = palette.warning)
+            }
+        } else if (!hasRemote) {
+            TextButton(
+                onClick = onOpenSettings,
+                contentPadding = PaddingValues(horizontal = 10.dp)
+            ) {
+                Icon(Icons.Outlined.Settings, null, Modifier.size(15.dp), tint = palette.primaryDeep)
+                Spacer(Modifier.width(4.dp))
+                Text("去配置", fontSize = 12.sp, color = palette.primaryDeep)
             }
         } else {
             TextButton(
