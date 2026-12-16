@@ -979,8 +979,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch {
             _state.update { it.copy(loading = true, busyLabel = "正在推送…") }
+            termLog("$ git push origin ${current.branch}")
+            termLog("  · 远端 ${remote.url}")
             val result = withContext(Dispatchers.IO) {
-                runCatching { pushWithRetry(repo(), remote, current.branch) }
+                runCatching { pushWithRetry(repo(), remote, current.branch) { step -> termLog("  · $step") } }
             }
             result.onSuccess { msg ->
                 finishPush(msg)
@@ -1008,9 +1010,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         val note = if (owner.isNotBlank() && !cloneUrl.contains("/$owner/", ignoreCase = true)) {
                             "（原地址属于 $owner，已改为你账号下的 ${cloneUrl.substringAfterLast('/').removeSuffix(".git")}）"
                         } else ""
+                        termLog("✓ 远程仓库不存在，已自动创建并推送", 0)
+                        termLog(msg)
                         finishPush("远程仓库不存在，已自动创建并推送$note。$msg")
                         refresh()
                     }.onFailure { createError ->
+                        termLog("✗ 自动建仓失败：${createError.message ?: "未知错误"}", 2)
                         _state.update {
                             it.copy(
                                 loading = false,
@@ -1020,6 +1025,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         }
                     }
                 } else {
+                    termLog("✗ 推送失败：$text", 2)
                     _state.update {
                         it.copy(
                             loading = false,
@@ -1169,6 +1175,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val branch = _state.value.branch.ifBlank { remote.branch.ifBlank { "main" } }
         viewModelScope.launch {
             _state.update { it.copy(loading = true, busyLabel = "正在拉取…", error = null) }
+            termLog("$ git pull --rebase ${remote.url}")
             val pulled = withContext(Dispatchers.IO) {
                 runCatching {
                     runCatching {
@@ -1199,6 +1206,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching { pushWithRetry(repo(), remote, branch) }
             }
             pushed.onSuccess { msg ->
+                termLog("✓ 已同步：$msg")
                 finishPush("已同步：${if (fetched.upToDate) "本地本来就是最新" else "收到 ${fetched.sha.take(7)}"}；$msg")
                 refresh()
             }.onFailure { e ->
@@ -1227,6 +1235,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun clearTerminal() = _state.update { it.copy(termLines = emptyList()) }
 
     /** 有捕获缓冲时先攒着，命令跑完再一次性写进终端（这样管道能用） */
+    /** 无条件写进终端（按钮触发的推送/建仓也走这里，用户能在终端看到输出） */
+    private fun termLog(text: String, kind: Int = 0) {
+        if (text.isEmpty()) return
+        _state.update { it.copy(termLines = (it.termLines + TermLine(text, kind)).takeLast(800)) }
+    }
+
     private fun termSay(text: String, kind: Int = 0) {
         if (text.isEmpty()) return
         val cap = termCapture
@@ -1583,11 +1597,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 refresh()
             }
             "remote" -> {
+                val action = rest.firstOrNull { !it.startsWith("-") }
+                val urlArg = rest.firstOrNull { it.startsWith("http") || it.startsWith("git@") }
                 val r = effectiveRemote()
-                if (r.url.isBlank()) termSay("（没有配置远程）")
-                else if (rest.contains("-v")) {
-                    termSay("origin\t${r.url} (fetch)\norigin\t${r.url} (push)")
-                } else termSay("origin")
+                when (action) {
+                    "add", "set-url" -> {
+                        val url = urlArg ?: throw GitException("用法：git remote $action origin <url>")
+                        rememberRemote(url, _state.value.branch, _state.value.repoPath)
+                        termSay("origin\t$url")
+                        refresh()
+                    }
+                    "remove", "rm" -> {
+                        repoRemoteStore.clear(_state.value.repoPath)
+                        _state.update { it.copy(remoteUrl = "", remoteOwn = false) }
+                        termSay("已移除 origin")
+                    }
+                    else -> {
+                        if (r.url.isBlank()) termSay("（没有配置远程）")
+                        else if (rest.contains("-v")) {
+                            termSay("origin\t${r.url} (fetch)\norigin\t${r.url} (push)")
+                        } else termSay("origin")
+                    }
+                }
             }
             "rev-parse" -> {
                 val rev = rest.firstOrNull() ?: "HEAD"
@@ -1762,11 +1793,55 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val targets = rest.drop(1).filter { !it.startsWith("-") }
                 when (action) {
                     "create" -> {
-                        val name = targets.firstOrNull() ?: File(repoOrThrow()).name
+                        // 兼容 gh 官方参数：--private/--public --source=. --remote=origin --push -d "描述"
+                        fun flagValue(vararg flags: String): String? {
+                            for (f in flags) {
+                                rest.forEachIndexed { idx, a ->
+                                    if (a == f) return rest.getOrNull(idx + 1)
+                                    if (a.startsWith("$f=")) return a.substringAfter("=")
+                                }
+                            }
+                            return null
+                        }
+                        val sourceArg = flagValue("--source", "-s")
+                        val sourcePath = when {
+                            sourceArg == null -> _state.value.repoPath.ifBlank { workspacePath() }
+                            sourceArg == "." -> _state.value.repoPath.ifBlank { workspacePath() }
+                            else -> File(sourceArg.removePrefix("./")).let {
+                                if (it.isAbsolute) it.absolutePath else File(_state.value.repoPath.ifBlank { workspacePath() }, sourceArg).absolutePath
+                            }
+                        }
+                        val remoteName = flagValue("--remote", "-r") ?: "origin"
+                        val description = flagValue("--description", "-d")
+                        val name = targets.firstOrNull() ?: File(sourcePath).name
                         val isPrivate = !rest.contains("--public")
-                        val url = withContext(Dispatchers.IO) { githubApi.createRepo(token, name, isPrivate) }
-                        rememberRemote(url, _state.value.branch)
-                        termSay("✓ Created repository ${url.removePrefix("https://github.com/").removeSuffix(".git")} on GitHub\n  ${url}")
+
+                        termSay("Creating repository $name (${if (isPrivate) "private" else "public"}) under ${token.take(0)}GitHub …")
+                        termSay("  · source: $sourcePath")
+                        termSay("  · remote: $remoteName")
+
+                        val created = withContext(Dispatchers.IO) {
+                            runCatching { githubApi.createRepo(token, name, isPrivate, description.orEmpty()) }
+                        }
+                        created.onFailure { e ->
+                            throw GitException("建仓失败：${e.message}")
+                        }
+                        val url = created.getOrThrow()
+                        termSay("✓ Created repository ${url.removePrefix("https://github.com/").removeSuffix(".git")} on GitHub")
+                        termSay("  · ${url}")
+                        rememberRemote(url, _state.value.branch, sourcePath)
+                        termSay("  · remote $remoteName -> $url")
+
+                        if (rest.contains("--push") || rest.contains("-p")) {
+                            termSay("Pushing to $remoteName …")
+                            val cfg = RemoteConfig(url = url, token = token, branch = _state.value.branch.ifBlank { "main" })
+                            val msg = withContext(Dispatchers.IO) {
+                                pushWithRetry(sourcePath, cfg, cfg.branch) { step -> termSay("  · $step") }
+                            }
+                            termSay(msg)
+                            finishPush(msg)
+                            refresh()
+                        }
                     }
                     "list" -> {
                         val (code, body) = withContext(Dispatchers.IO) { githubApi.rawGet(token, "/user/repos?per_page=30&sort=updated") }

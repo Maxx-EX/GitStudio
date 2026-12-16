@@ -130,7 +130,7 @@ class GitHubApi(private val defaultRepo: String = "Maxx-EX/GitStudio") {
     }
 
     /** 在我的账号下建一个空仓库，返回 clone 地址（https） */
-    fun createRepo(token: String, name: String, isPrivate: Boolean = true): String {
+    fun createRepo(token: String, name: String, isPrivate: Boolean = true, description: String = ""): String {
         // GitHub 的仓库名只认 ASCII 字母数字和 . _ -，中文/空格/斜杠会让接口 422，
         // 所以先洗一遍；洗完是空的（比如纯中文）就用固定前缀兜底
         val safeName = sanitizeRepoName(name)
@@ -138,7 +138,7 @@ class GitHubApi(private val defaultRepo: String = "Maxx-EX/GitStudio") {
             .put("name", safeName)
             .put("private", isPrivate)
             .put("auto_init", false)
-            .put("description", "由 GitStudio 创建")
+            .put("description", description.ifBlank { "由 GitStudio 创建" })
             .toString()
         val request = Request.Builder()
             .url("https://api.github.com/user/repos")

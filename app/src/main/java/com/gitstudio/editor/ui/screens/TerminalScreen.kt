@@ -1,9 +1,12 @@
 package com.gitstudio.editor.ui.screens
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,12 +15,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -33,6 +38,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,6 +46,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -57,14 +68,16 @@ import androidx.compose.ui.unit.sp
 import com.gitstudio.editor.MainViewModel
 import com.gitstudio.editor.TermLine
 import com.gitstudio.editor.UiState
+import kotlinx.coroutines.launch
 
 /** 终端配色：黑底荧光绿，接近 Termux 默认主题 */
-private val TermBg = Color(0xFF0A0F0B)
-private val TermBgSoft = Color(0xFF0E1710)
-private val TermFrame = Color(0xFF1D2A20)
+private val TermBg = Color(0xFF060A07)
+private val TermPanel = Color(0xFF0B110C)
+private val TermFrame = Color(0xFF17241A)
 private val TermGreen = Color(0xFF3BF07C)
-private val TermDim = Color(0xFF2C7A4A)
-private val TermText = Color(0xFFCFE9D6)
+private val TermDim = Color(0xFF2E7C4C)
+private val TermMute = Color(0xFF4E6354)
+private val TermText = Color(0xFFD2EBD8)
 
 private val AnsiColors = mapOf(
     30 to Color(0xFF3A4A3F), 31 to Color(0xFFFF6B6B), 32 to TermGreen,
@@ -76,7 +89,7 @@ private val AnsiColors = mapOf(
 )
 
 /** 把 ANSI SGR 序列变成带颜色的 span，其余文字保留 */
-private fun ansiText(raw: String, base: Color): AnnotatedString = buildAnnotatedString {
+internal fun ansiText(raw: String, base: Color): AnnotatedString = buildAnnotatedString {
     var i = 0
     var color = base
     val sb = StringBuilder()
@@ -118,7 +131,7 @@ private fun ansiText(raw: String, base: Color): AnnotatedString = buildAnnotated
 }
 
 /**
- * 终端面板：光标就停在最后一行提示符后面，点屏幕任意位置直接打字（跟 Termux 一样），
+ * 终端面板。光标就停在最后一行提示符后面，点屏幕任意位置直接打字（跟 Termux 一样），
  * 没有独立输入框。[embedded] 是仓库页里嵌的小窗口。
  */
 @Composable
@@ -126,7 +139,8 @@ fun TerminalPanel(
     vm: MainViewModel,
     state: UiState,
     embedded: Boolean = false,
-    height: Dp = 250.dp,
+    height: Dp = 280.dp,
+    fontSize: Float = 10.5f,
     onExpand: (() -> Unit)? = null,
     onClose: (() -> Unit)? = null
 ) {
@@ -137,9 +151,18 @@ fun TerminalPanel(
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(lines.size) {
         if (lines.isNotEmpty()) listState.animateScrollToItem(lines.size)
+    }
+
+    fun focusInput() {
+        focus.requestFocus()
+        keyboard?.show()
+        scope.launch {
+            runCatching { listState.animateScrollToItem(lines.size) }
+        }
     }
 
     fun submit() {
@@ -152,105 +175,80 @@ fun TerminalPanel(
         keyboard?.show()
     }
 
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(if (embedded) 14.dp else 0.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .then(if (embedded) Modifier.height(height) else Modifier.fillMaxSize())
-            .background(TermBg, shape)
-            .border(1.dp, TermFrame, shape)
-            .padding(10.dp)
+            .background(if (embedded) TermPanel else TermBg, shape)
+            .then(if (embedded) Modifier.border(1.dp, TermFrame, shape) else Modifier)
+            .imePadding()
     ) {
-        // 标题栏
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        // 终端自己的标题条：三个圆点 + 目录 + 分支
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(TermPanel)
+                .padding(horizontal = 12.dp, vertical = 7.dp)
+        ) {
             Box(Modifier.size(7.dp).background(Color(0xFFFF5F57), RoundedCornerShape(50)))
-            Spacer(Modifier.width(5.dp))
+            Spacer(Modifier.width(4.dp))
             Box(Modifier.size(7.dp).background(Color(0xFFFFBD2E), RoundedCornerShape(50)))
-            Spacer(Modifier.width(5.dp))
+            Spacer(Modifier.width(4.dp))
             Box(Modifier.size(7.dp).background(Color(0xFF28C840), RoundedCornerShape(50)))
             Spacer(Modifier.width(8.dp))
             Text(
-                if (state.termCwd.isNotBlank()) "sh · " + state.termCwd.substringAfterLast('/')
-                else if (state.repoPath.isBlank()) "sh" else "sh · " + state.repoPath.substringAfterLast('/'),
+                text = "sh · " + (state.termCwd.ifBlank { state.repoPath }).substringAfterLast('/').ifBlank { "~" },
                 fontFamily = FontFamily.Monospace,
-                fontSize = 9.5.sp,
-                color = TermDim
+                fontSize = 10.sp,
+                color = TermMute
             )
+            if (state.branch.isNotBlank()) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    state.branch,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 9.sp,
+                    color = TermGreen.copy(alpha = 0.75f),
+                    modifier = Modifier
+                        .background(TermGreen.copy(alpha = 0.08f), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                )
+            }
             Spacer(Modifier.weight(1f))
             if (state.termRunning) {
-                CircularProgressIndicator(Modifier.size(10.dp), strokeWidth = 1.4.dp, color = TermGreen)
+                CircularProgressIndicator(Modifier.size(9.dp), strokeWidth = 1.2.dp, color = TermGreen)
                 Spacer(Modifier.width(6.dp))
             }
-            Text(
-                "↑",
-                fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = TermDim,
-                modifier = Modifier
-                    .clickable {
-                        if (state.termHistory.isNotEmpty()) {
-                            histIdx = (histIdx + 1).coerceAtMost(state.termHistory.size - 1)
-                            input = state.termHistory[state.termHistory.size - 1 - histIdx]
-                            focus.requestFocus()
-                            keyboard?.show()
-                        }
-                    }
-                    .padding(horizontal = 3.dp)
-            )
-            Text(
-                "↓",
-                fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = TermDim,
-                modifier = Modifier
-                    .clickable {
-                        if (histIdx > 0) {
-                            histIdx--
-                            input = state.termHistory[state.termHistory.size - 1 - histIdx]
-                        } else {
-                            histIdx = -1
-                            input = ""
-                        }
-                        focus.requestFocus()
-                        keyboard?.show()
-                    }
-                    .padding(horizontal = 3.dp)
-            )
-            Text(
-                "诊断",
-                fontFamily = FontFamily.Monospace, fontSize = 9.sp, color = TermGreen,
-                modifier = Modifier
-                    .clickable { vm.runTerminal("diagnose") }
-                    .padding(horizontal = 4.dp, vertical = 2.dp)
-            )
-            Text(
-                "复制",
-                fontFamily = FontFamily.Monospace, fontSize = 9.sp, color = TermDim,
-                modifier = Modifier
-                    .clickable {
-                        val text = lines.joinToString("\n") { it.text }
-                        if (text.isNotBlank()) clipboard.setText(AnnotatedString(text))
-                    }
-                    .padding(horizontal = 4.dp, vertical = 2.dp)
-            )
-            Text(
-                "清屏",
-                fontFamily = FontFamily.Monospace, fontSize = 9.sp, color = TermDim,
-                modifier = Modifier
-                    .clickable { vm.clearTerminal() }
-                    .padding(horizontal = 4.dp, vertical = 2.dp)
-            )
+            listOf("诊断" to { vm.runTerminal("diagnose") }, "复制" to {
+                val text = lines.joinToString("\n") { it.text }
+                if (text.isNotBlank()) clipboard.setText(AnnotatedString(text))
+            }, "清屏" to { vm.clearTerminal() }).forEach { (label, action) ->
+                Text(
+                    label,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 9.5.sp,
+                    color = if (label == "诊断") TermGreen else TermMute,
+                    modifier = Modifier
+                        .clickable { action() }
+                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                )
+            }
             if (onExpand != null && embedded) {
                 Icon(
-                    Icons.Outlined.OpenInFull, null, tint = TermDim,
-                    modifier = Modifier.size(14.dp).clickable { onExpand() }
+                    Icons.Outlined.OpenInFull, null, tint = TermMute,
+                    modifier = Modifier.size(13.dp).clickable { onExpand() }
                 )
             }
             if (onClose != null) {
                 Icon(
-                    Icons.Outlined.Close, null, tint = TermDim,
-                    modifier = Modifier.size(14.dp).clickable { onClose() }
+                    Icons.Outlined.Close, null, tint = TermMute,
+                    modifier = Modifier.size(13.dp).clickable { onClose() }
                 )
             }
         }
-
-        Spacer(Modifier.height(6.dp))
+        Box(Modifier.fillMaxWidth().height(1.dp).background(TermFrame))
 
         // 输出 + 行内提示符：点这里任何位置都能开始打字
         Box(
@@ -258,25 +256,39 @@ fun TerminalPanel(
                 .weight(1f)
                 .fillMaxWidth()
                 .pointerInput(Unit) {
-                    detectTapGestures(onTap = {
-                        focus.requestFocus()
-                        keyboard?.show()
-                    })
+                    detectTapGestures(onTap = { focusInput() })
                 }
         ) {
-            if (lines.isEmpty() && input.isEmpty()) {
-                Text(
-                    "GitStudio shell · git help / gh help 看支持的命令\n" +
-                        "点屏幕任意位置即可输入\n\n$ pwd\n$ git status\n$ gh auth status",
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 10.sp,
-                    lineHeight = 16.sp,
-                    color = TermDim
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                    start = 12.dp, end = 12.dp, top = 8.dp, bottom = 10.dp
                 )
-            }
-            LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
-                items(lines) { line -> TermLineView(line) }
-                item { PromptLine(input, { input = it }, focus, ::submit, state.termRunning) }
+            ) {
+                if (lines.isEmpty()) {
+                    item {
+                        Text(
+                            "GitStudio shell\n" +
+                                "git / gh 走内置内核，其余交给系统 sh\n" +
+                                "点屏幕任意位置即可输入 · 长按某行可复制\n\n" +
+                                "试：git status  ·  gh auth status  ·  diagnose",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = (fontSize - 0.5f).sp,
+                            lineHeight = (fontSize + 5f).sp,
+                            color = TermMute,
+                            modifier = Modifier.padding(bottom = 8.dp)
+                        )
+                    }
+                }
+                items(lines) { line ->
+                    TermLineView(line, fontSize) {
+                        if (line.text.isNotBlank()) clipboard.setText(AnnotatedString(line.text))
+                    }
+                }
+                item {
+                    PromptLine(input, { input = it }, focus, ::submit, state.termRunning, fontSize)
+                }
             }
         }
     }
@@ -289,20 +301,36 @@ private fun PromptLine(
     onChange: (String) -> Unit,
     focus: FocusRequester,
     onSubmit: () -> Unit,
-    running: Boolean
+    running: Boolean,
+    fontSize: Float
 ) {
-    Row(verticalAlignment = Alignment.Top) {
-        Text("$ ", fontFamily = FontFamily.Monospace, fontSize = 10.5.sp, color = TermGreen)
+    val clipboard = LocalClipboardManager.current
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            "$ ",
+            fontFamily = FontFamily.Monospace,
+            fontSize = fontSize.sp,
+            lineHeight = (fontSize + 5f).sp,
+            color = TermGreen
+        )
         BasicTextField(
             value = value,
             onValueChange = onChange,
             modifier = Modifier
                 .weight(1f)
-                .focusRequester(focus),
+                .focusRequester(focus)
+                .onKeyEvent { ev ->
+                    if (ev.type == KeyEventType.KeyDown &&
+                        (ev.key == Key.Enter || ev.key == Key.NumPadEnter)
+                    ) {
+                        if (!running) onSubmit()
+                        true
+                    } else false
+                },
             textStyle = TextStyle(
                 fontFamily = FontFamily.Monospace,
-                fontSize = 10.5.sp,
-                lineHeight = 16.sp,
+                fontSize = fontSize.sp,
+                lineHeight = (fontSize + 5f).sp,
                 color = TermText
             ),
             cursorBrush = SolidColor(TermGreen),
@@ -312,26 +340,37 @@ private fun PromptLine(
                 autoCorrect = false,
                 keyboardType = KeyboardType.Ascii
             ),
-            keyboardActions = KeyboardActions(onSend = { if (!running) onSubmit() }),
-            decorationBox = { inner ->
-                Box {
-                    if (value.isEmpty()) {
-                        Text(
-                            "",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 10.5.sp,
-                            color = TermDim
-                        )
-                    }
-                    inner()
+            keyboardActions = KeyboardActions(onSend = { if (!running) onSubmit() })
+        )
+        // 粘贴：长按/点击从剪贴板取一行命令
+        Text(
+            "粘贴",
+            fontFamily = FontFamily.Monospace,
+            fontSize = 9.5.sp,
+            color = TermMute,
+            modifier = Modifier
+                .clickable {
+                    val clip = clipboard.getText()?.text.orEmpty()
+                    if (clip.isNotBlank()) onChange(clip.substringBefore('\n'))
                 }
-            }
+                .padding(horizontal = 4.dp, vertical = 4.dp)
+        )
+        // 回车按钮：有些输入法不发 IME action，这里兜底
+        Text(
+            "↵",
+            fontFamily = FontFamily.Monospace,
+            fontSize = 15.sp,
+            color = if (running) TermMute else TermGreen,
+            modifier = Modifier
+                .clickable { if (!running) onSubmit() }
+                .padding(horizontal = 6.dp, vertical = 2.dp)
         )
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun TermLineView(line: TermLine) {
+private fun TermLineView(line: TermLine, fontSize: Float, onLongPress: (() -> Unit)? = null) {
     val base = when (line.kind) {
         1 -> TermGreen
         2 -> Color(0xFFFF7B72)
@@ -340,42 +379,89 @@ private fun TermLineView(line: TermLine) {
     Text(
         text = ansiText(line.text, base),
         fontFamily = FontFamily.Monospace,
-        fontSize = 10.sp,
-        lineHeight = 15.sp,
+        fontSize = fontSize.sp,
+        lineHeight = (fontSize + 4.5f).sp,
         color = base,
-        modifier = Modifier.padding(vertical = 0.5.dp)
+        modifier = Modifier
+            .then(
+                if (onLongPress == null) Modifier
+                else Modifier.combinedClickable(onClick = {}, onLongClick = onLongPress)
+            )
+            .padding(vertical = 0.5.dp)
     )
 }
 
 /** 整屏终端 */
 @Composable
-fun TerminalScreen(vm: MainViewModel, state: UiState) {
-    Box(Modifier.fillMaxSize().background(TermBg).padding(10.dp)) {
-        Column {
+fun TerminalScreen(vm: MainViewModel, state: UiState, onBack: (() -> Unit)? = null) {
+    var big by remember { mutableStateOf(false) }
+    val fontSize = if (big) 12f else 10.5f
+    val chips = remember {
+        listOf(
+            "git status", "git log 5", "git push", "git remote -v",
+            "gh auth status", "gh repo view", "diagnose", "ls"
+        )
+    }
+
+    Column(Modifier.fillMaxSize().background(TermBg)) {
+        // 顶部：返回 + 标题 + GitStudio 版本感的信息条
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 12.dp, top = 6.dp)
+        ) {
+            if (onBack != null) {
+                Text(
+                    "‹ 终端",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    color = TermGreen,
+                    modifier = Modifier
+                        .clickable { onBack() }
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                )
+            } else {
+                Text("终端", fontSize = 13.sp, color = TermGreen, modifier = Modifier.padding(6.dp))
+            }
+            Spacer(Modifier.weight(1f))
             Text(
-                "GitStudio shell · git / gh 走内置内核，其余是系统 sh · 点屏幕即可输入",
+                (state.termCwd.ifBlank { state.repoPath }).removePrefix("/storage/emulated/0/"),
                 fontFamily = FontFamily.Monospace,
                 fontSize = 9.sp,
-                color = TermDim,
-                modifier = Modifier.padding(bottom = 6.dp)
+                color = TermMute
             )
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.padding(bottom = 6.dp)
-            ) {
-                listOf("git status", "git log 5", "git push", "gh auth status", "gh repo view", "ls").forEach { cmd ->
-                    Box(
-                        Modifier
-                            .background(TermBgSoft, RoundedCornerShape(6.dp))
-                            .border(1.dp, TermFrame, RoundedCornerShape(6.dp))
-                            .clickable { vm.runTerminal(cmd) }
-                            .padding(horizontal = 7.dp, vertical = 4.dp)
-                    ) {
-                        Text(cmd, fontFamily = FontFamily.Monospace, fontSize = 8.5.sp, color = TermDim)
-                    }
+        }
+
+        // 快捷命令：横向滚动，不换行挤成一坨
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                "Aa",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                color = TermMute,
+                modifier = Modifier
+                    .background(TermPanel, RoundedCornerShape(6.dp))
+                    .border(1.dp, TermFrame, RoundedCornerShape(6.dp))
+                    .clickable { big = !big }
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+            chips.forEach { cmd ->
+                Box(
+                    Modifier
+                        .background(TermPanel, RoundedCornerShape(6.dp))
+                        .border(1.dp, TermFrame, RoundedCornerShape(6.dp))
+                        .clickable { vm.runTerminal(cmd) }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(cmd, fontFamily = FontFamily.Monospace, fontSize = 9.5.sp, color = TermMute)
                 }
             }
-            TerminalPanel(vm, state, embedded = false)
         }
+        TerminalPanel(vm, state, embedded = false, fontSize = fontSize)
     }
 }

@@ -191,7 +191,7 @@ fun AppRoot(vm: MainViewModel) {
         }
 
         val topBar: @Composable () -> Unit = {
-            if (overlay != null) {
+            if (overlay != null && overlay != "terminal") {
                 OverlayBar(title = title, onBack = { overlay = null }) {
                     if (overlay == "settings") {
                         TextButton(onClick = { overlay = null }) {
@@ -202,7 +202,7 @@ fun AppRoot(vm: MainViewModel) {
                         Spacer(Modifier.width(44.dp))
                     }
                 }
-            } else {
+            } else if (overlay == null) {
                 MainBar(
                     repoName = if (state.hasRepo && !listMode) state.repoName else "GitStudio",
                     branch = state.branch,
@@ -299,7 +299,7 @@ fun AppRoot(vm: MainViewModel) {
                                         overlay = null
                                     }
                                     target == "branches" -> BranchesScreen(vm, state)
-                                    target == "terminal" -> TerminalScreen(vm, state)
+                                    target == "terminal" -> TerminalScreen(vm, state, onBack = { overlay = null })
                                     target == "ai" -> AiScreen(
                                         vm = vm,
                                         state = state,
@@ -401,7 +401,7 @@ fun AppRoot(vm: MainViewModel) {
 }
 
 
-private const val CURRENT_VERSION = "0.37.0"
+private const val CURRENT_VERSION = "0.39.0"
 
 /** 更新弹窗：不用系统 AlertDialog，改成和主界面同一套玻璃卡片。 */
 @Composable
