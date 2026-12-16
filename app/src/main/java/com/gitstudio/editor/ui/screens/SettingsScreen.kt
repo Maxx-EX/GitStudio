@@ -46,6 +46,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +60,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gitstudio.editor.MainViewModel
@@ -73,7 +75,7 @@ import com.gitstudio.editor.ui.theme.Ink
 import com.gitstudio.editor.ui.theme.InkDark
 import com.gitstudio.editor.ui.theme.InkEye
 
-private const val VERSION_NAME = "0.41.0"
+private const val VERSION_NAME = "0.42.0"
 
 @Composable
 fun SettingsScreen(vm: MainViewModel, settings: AppSettings, onOpenRules: () -> Unit = {}) {
@@ -404,6 +406,52 @@ fun SettingsScreen(vm: MainViewModel, settings: AppSettings, onOpenRules: () -> 
                             shape = RoundedCornerShape(12.dp)
                         ) { Text("测试连接") }
                     }
+                    Spacer(Modifier.height(4.dp))
+                    ToggleRow(
+                        label = "新建仓库默认私有",
+                        checked = settings.newRepoPrivate,
+                        onChange = { vm.setNewRepoPrivate(it) }
+                    )
+                    Text(
+                        if (settings.newRepoPrivate) "私有仓库：只有登录该账号能看到，别人打开链接是 404"
+                        else "公开仓库：建完任何人打开链接都能看到（推荐，免得以为没建成）",
+                        fontSize = 9.5.sp,
+                        color = palette.textTertiary,
+                        modifier = Modifier.padding(start = 2.dp, bottom = 6.dp)
+                    )
+
+                    // 本项目绑定的仓库：跟全局设置分开，避免 A 项目串到 B
+                    val st = vm.state.collectAsState().value
+                    if (st.remoteUrl.isNotBlank()) {
+                        Spacer(Modifier.height(2.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "本项目已绑定",
+                                fontSize = 10.sp,
+                                color = palette.textTertiary
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                st.remoteUrl.removePrefix("https://github.com/").removeSuffix(".git"),
+                                fontSize = 11.sp,
+                                color = palette.primaryDeep,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                "解绑",
+                                fontSize = 10.sp,
+                                color = palette.danger,
+                                modifier = Modifier
+                                    .clickable { vm.clearRepoRemote() }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                    }
+
                     if (url.startsWith("http")) {
                         Spacer(Modifier.height(8.dp))
                         TextButton(

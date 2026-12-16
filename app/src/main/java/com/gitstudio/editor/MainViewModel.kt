@@ -225,6 +225,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         repoRemoteStore.get(path)?.first ?: settingsStore.current.remote.url
 
     /** 清掉本项目自己的地址，回到全局设置里的那个 */
+    /** 新建远程仓库默认可见性 */
+    fun setNewRepoPrivate(private: Boolean) {
+        settingsStore.update { it.copy(newRepoPrivate = private) }
+        showMessage(if (private) "以后新建的仓库默认私有" else "以后新建的仓库默认公开")
+    }
+
     fun clearRepoRemote() {
         val path = _state.value.repoPath
         if (path.isBlank()) return
@@ -1026,9 +1032,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (token.isBlank()) throw GitException("还没有 GitHub Token：设置 → 远程 里填一个，之后会自动建仓")
             val rawName = File(path).name.ifBlank { "gitstudio-project" }
             val name = githubApi.sanitizeRepoName(rawName)
-            termLog("  · 本项目还没有绑定远程，正在 GitHub 建 $name（public）")
+            val makePrivate = settingsStore.current.newRepoPrivate
+            termLog("  · 本项目还没有绑定远程，正在 GitHub 建 $name（${if (makePrivate) "private" else "public"}）")
             _state.update { it.copy(busyLabel = "正在创建 $name …") }
-            val created = runCatching { githubApi.createRepo(token, name, false) }
+            val created = runCatching { githubApi.createRepo(token, name, makePrivate) }
             url = created.getOrElse { e ->
                 // 422：已经有同名仓库，直接复用（不覆盖内容）
                 val login = runCatching { githubApi.currentLogin(token) }.getOrNull()
@@ -1842,7 +1849,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     engine.init(target)
                     engine.clone(target, RemoteConfig(url = url, token = effectiveRemote().token, branch = "main"), "main")
                 }
+                rememberRemote(url, "main", target)
                 termSay("done.")
+                termSay("已把 origin 记到这个目录：$target")
             }
             "help", "--help" -> termSay(
                 "内置子命令：status / log [n] [--oneline] / branch [-d] / checkout / switch / remote [-v] /\n" +

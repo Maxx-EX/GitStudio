@@ -30,6 +30,8 @@ data class AppSettings(
     val author: String = "",
     val email: String = "",
     val remote: RemoteConfig = RemoteConfig(),
+    /** 新建远程仓库默认私有（false = public，默认公开，免得建完自己都看不见） */
+    val newRepoPrivate: Boolean = false,
     val ai: AiConfig = AiConfig(),
     /** 助手每次问答是否把整个项目正文装进上下文 */
     val aiReadProject: Boolean = true,
@@ -109,6 +111,7 @@ class SettingsStore(context: Context) {
             email = prefs.getString("email", "") ?: "",
             remote = remote,
             ai = ai,
+            newRepoPrivate = prefs.getBoolean("newRepoPrivate", false),
             aiReadProject = prefs.getBoolean("aiReadProject", true),
             aiFullRead = prefs.getBoolean("aiFullRead", true)
         )
@@ -155,6 +158,7 @@ class SettingsStore(context: Context) {
             .putInt("backupKeepDays", next.backupKeepDays)
             .putBoolean("tabletLandscape", next.tabletLandscape)
             .putBoolean("lockPortraitPhone", next.lockPortraitPhone)
+            .putBoolean("newRepoPrivate", next.newRepoPrivate)
             .putBoolean("aiReadProject", next.aiReadProject)
             .putBoolean("aiFullRead", next.aiFullRead)
             .putString("author", next.author)
