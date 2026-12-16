@@ -337,7 +337,7 @@ fun AppRoot(vm: MainViewModel) {
                                         overlay = null
                                     }
                                     target == "branches" -> BranchesScreen(vm, state)
-                                    target == "terminal" -> TerminalScreen(vm, state, onBack = { overlay = null })
+                                    target == "terminal" -> TerminalScreen(vm, state, onBack = { overlay = null }, onAskAi = { overlay = "ai" })
                                     target == "ai" -> AiScreen(
                                         vm = vm,
                                         state = state,
@@ -403,7 +403,7 @@ fun AppRoot(vm: MainViewModel) {
 }
 
 
-private const val CURRENT_VERSION = "0.44.0"
+private const val CURRENT_VERSION = "0.45.0"
 
 /** 更新弹窗：不用系统 AlertDialog，改成和主界面同一套玻璃卡片。 */
 @Composable

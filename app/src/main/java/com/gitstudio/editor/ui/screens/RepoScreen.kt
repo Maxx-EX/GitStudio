@@ -403,7 +403,8 @@ fun RepoScreen(
                                 onOpen = { vm.openRepo(recent.path); onEnterRepo() },
                                 onRemove = { vm.removeRecent(recent.path) },
                                 onTogglePin = { vm.togglePin(recent.path) },
-                                remoteSlug = vm.remoteSlugFor(recent.path)
+                                remoteSlug = vm.remoteSlugFor(recent.path),
+                                unpushed = vm.hasUnpushedFor(recent.path)
                             )
                         }
                     }
@@ -1093,7 +1094,8 @@ private fun RecentRow(
     onOpen: () -> Unit,
     onRemove: () -> Unit,
     onTogglePin: (() -> Unit)? = null,
-    remoteSlug: String? = null
+    remoteSlug: String? = null,
+    unpushed: Boolean = false
 ) {
     val palette = GitTheme.palette
     Row(
@@ -1147,6 +1149,18 @@ private fun RecentRow(
                         )
                         .padding(horizontal = 5.dp, vertical = 1.dp)
                 )
+                if (unpushed) {
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        "待推送",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = 9.5.sp,
+                        color = palette.warning,
+                        modifier = Modifier
+                            .background(palette.warningBg, RoundedCornerShape(5.dp))
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                    )
+                }
             }
         }
         if (onTogglePin != null) {
@@ -1266,7 +1280,8 @@ private fun WelcomeScreen(vm: MainViewModel, state: UiState, onEnterRepo: () -> 
                                 onOpen = { vm.openRepo(recent.path); onEnterRepo() },
                                 onRemove = { vm.removeRecent(recent.path) },
                                 onTogglePin = { vm.togglePin(recent.path) },
-                                remoteSlug = vm.remoteSlugFor(recent.path)
+                                remoteSlug = vm.remoteSlugFor(recent.path),
+                                unpushed = vm.hasUnpushedFor(recent.path)
                             )
                         }
                     }

@@ -229,6 +229,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return "${slug.first}/${slug.second}"
     }
 
+    /** 这个项目是否有还没推上去的提交：本地 HEAD 和上次推送成功时的 sha 不一致 */
+    fun hasUnpushedFor(path: String): Boolean {
+        if (path.isBlank()) return false
+        val pushed = repoRemoteStore.getPushedSha(path)
+        val head = runCatching { NativeGit.head(path)?.trim().orEmpty() }.getOrDefault("")
+        if (head.isBlank()) return false
+        return pushed.isBlank() || !pushed.equals(head, ignoreCase = true)
+    }
+
     /** 某个项目实际会推向哪个地址 */
     private fun remoteUrlFor(path: String): String =
         repoRemoteStore.get(path)?.first ?: settingsStore.current.remote.url
@@ -1071,6 +1080,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
         // ⑤ REST 复核：仓库到底存不存在、是不是私库
         termLog("  · " + restVerifyRemote(token))
+        runCatching {
+            val head = NativeGit.head(path)?.trim().orEmpty()
+            if (head.isNotBlank()) repoRemoteStore.setPushedSha(path, head)
+        }
         return msg
     }
 
@@ -1822,6 +1835,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 termSay(msg)
                 termSay(restVerifyRemote(remote.token.ifBlank { settingsStore.current.remote.token }))
+                runCatching {
+                    val head = NativeGit.head(path)?.trim().orEmpty()
+                    if (head.isNotBlank()) repoRemoteStore.setPushedSha(path, head)
+                }
                 finishPush(msg)
                 refresh()
             }
@@ -3224,6 +3241,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun discardAiPending() {
         settingsStore.clearAiPending()
         _state.update { it.copy(aiPending = null) }
+    }
+
+    /** 把终端最近输出丢给助手，让它判断问题 */
+    fun aiDiagnose() {
+        val tail = _state.value.termLines.takeLast(80).joinToString("\n") { it.text }
+        if (tail.isBlank()) {
+            showMessage("终端还没有输出，先跑一条 diagnose")
+            return
+        }
+        aiSend(
+            "这是我 GitStudio 内置终端的真实输出（git / gh 都走 App 自己的实现）：\n" +
+                "-----\n" + tail + "\n-----\n" +
+                "请判断：1) 问题出在哪一层；2) 下一步我该敲什么命令；3) 如果是我代码里的 bug，指出大概位置。"
+        )
     }
 
     fun aiSend(input: String) {

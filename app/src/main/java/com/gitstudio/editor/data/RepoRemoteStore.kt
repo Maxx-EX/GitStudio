@@ -31,10 +31,24 @@ class RepoRemoteStore(context: Context) {
     fun put(repoPath: String, url: String, branch: String = "") {
         if (repoPath.isBlank() || url.isBlank()) return
         val obj = read()
-        obj.put(
-            key(repoPath),
-            JSONObject().put("url", url).put("branch", branch)
-        )
+        val entry = obj.optJSONObject(key(repoPath)) ?: JSONObject()
+        entry.put("url", url).put("branch", branch)
+        obj.put(key(repoPath), entry)
+        write(obj)
+    }
+
+    /** 上次推送成功时远端对应的 sha，用来判断本地有没有还没推上去的提交 */
+    fun getPushedSha(repoPath: String): String {
+        if (repoPath.isBlank()) return ""
+        return read().optJSONObject(key(repoPath))?.optString("pushed") ?: ""
+    }
+
+    fun setPushedSha(repoPath: String, sha: String) {
+        if (repoPath.isBlank() || sha.isBlank()) return
+        val obj = read()
+        val entry = obj.optJSONObject(key(repoPath)) ?: JSONObject()
+        entry.put("pushed", sha)
+        obj.put(key(repoPath), entry)
         write(obj)
     }
 

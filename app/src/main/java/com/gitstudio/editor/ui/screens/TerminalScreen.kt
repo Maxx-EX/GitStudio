@@ -403,7 +403,12 @@ private fun TermLineView(line: TermLine, fontSize: Float, onLongPress: (() -> Un
 
 /** 整屏终端 */
 @Composable
-fun TerminalScreen(vm: MainViewModel, state: UiState, onBack: (() -> Unit)? = null) {
+fun TerminalScreen(
+    vm: MainViewModel,
+    state: UiState,
+    onBack: (() -> Unit)? = null,
+    onAskAi: (() -> Unit)? = null
+) {
     var big by remember { mutableStateOf(false) }
     val fontSize = if (big) 12f else 10.5f
     val chips = remember {
@@ -449,6 +454,22 @@ fun TerminalScreen(vm: MainViewModel, state: UiState, onBack: (() -> Unit)? = nu
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            if (onAskAi != null) {
+                Text(
+                    "问 AI",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    color = TermGreen,
+                    modifier = Modifier
+                        .background(TermPanel, RoundedCornerShape(6.dp))
+                        .border(1.dp, TermFrame, RoundedCornerShape(6.dp))
+                        .clickable {
+                            vm.aiDiagnose()
+                            onAskAi()
+                        }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
             Text(
                 "Aa",
                 fontFamily = FontFamily.Monospace,
