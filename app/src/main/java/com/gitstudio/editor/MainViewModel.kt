@@ -1212,102 +1212,305 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
 
     // ------------------------------------------------------------------
-    // 终端：内置 git / gh 子集 + 系统 shell
+    // 终端：常驻 shell + 内置 git / gh
     // ------------------------------------------------------------------
+
+    @Volatile private var shell: Process? = null
+    @Volatile private var shellBuf = StringBuilder()
+    private var shellReader: Thread? = null
+    @Volatile private var termCapture: StringBuilder? = null
 
     fun clearTerminal() = _state.update { it.copy(termLines = emptyList()) }
 
+    /** 有捕获缓冲时先攒着，命令跑完再一次性写进终端（这样管道能用） */
     private fun termSay(text: String, kind: Int = 0) {
         if (text.isEmpty()) return
-        _state.update { it.copy(termLines = (it.termLines + TermLine(text, kind)).takeLast(600)) }
+        val cap = termCapture
+        if (cap != null) {
+            cap.append(text).append('\n')
+            return
+        }
+        _state.update { it.copy(termLines = (it.termLines + TermLine(text, kind)).takeLast(800)) }
     }
 
-    /** 跑一条命令：git/gh 走内置实现，其余交给 /system/bin/sh */
+    private fun ensureShell(): Process {
+        shell?.let { if (it.isAlive) return it }
+        val cwd = _state.value.repoPath.ifBlank { workspacePath() }
+        val pb = ProcessBuilder("/system/bin/sh")
+        pb.directory(File(cwd).takeIf { it.isDirectory })
+        pb.environment()["PATH"] = "/system/bin:/system/xbin:/vendor/bin"
+        pb.environment()["TERM"] = "dumb"
+        pb.environment()["HOME"] = File(getApplication<Application>().filesDir, "home").apply { mkdirs() }.absolutePath
+        pb.environment()["PS1"] = "$ "
+        pb.redirectErrorStream(true)
+        val proc = pb.start()
+        shellBuf = StringBuilder()
+        val reader = Thread {
+            val buf = ByteArray(4096)
+            try {
+                while (true) {
+                    val n = proc.inputStream.read(buf)
+                    if (n <= 0) break
+                    val chunk = String(buf, 0, n)
+                    synchronized(shellBuf) { shellBuf.append(chunk) }
+                }
+            } catch (_: Throwable) {
+            }
+        }.apply { isDaemon = true; start() }
+        shell = proc
+        shellReader = reader
+        return proc
+    }
+
+    /** 在常驻 shell 里执行一条命令，返回（输出, 退出码） */
+    private fun shExec(command: String, timeoutMs: Long = 20000): Pair<String, Int> {
+        val proc = ensureShell()
+        val token = "__GS_END_${System.nanoTime()}__"
+        synchronized(shellBuf) { shellBuf.setLength(0) }
+        runCatching {
+            val stdin = proc.outputStream
+            stdin.write((command + "\n").toByteArray())
+            stdin.write(("printf '" + "\\n" + token + "%s" + "\\n" + "' \"$?\"\n").toByteArray())
+            stdin.flush()
+        }.onFailure { return Pair("sh: 写不进去（${it.message}）\n", 1) }
+
+        val deadline = System.currentTimeMillis() + timeoutMs
+        val sb = StringBuilder()
+        while (System.currentTimeMillis() < deadline) {
+            val chunk: String
+            synchronized(shellBuf) {
+                chunk = shellBuf.toString()
+                shellBuf.setLength(0)
+            }
+            sb.append(chunk)
+            val text = sb.toString()
+            val idx = text.indexOf(token)
+            if (idx >= 0) {
+                val end = text.indexOf('\n', idx)
+                val code = text.substring(idx + token.length, if (end < 0) text.length else end).trim().toIntOrNull() ?: 0
+                val out = text.substring(0, idx).trimEnd('\n', '\r')
+                return Pair(out, code)
+            }
+            Thread.sleep(40)
+        }
+        return Pair(sb.toString().trimEnd('\n', '\r') + "\n（超时：命令可能还在跑）", 124)
+    }
+
+    /** 管道：把左边收集到的文本喂给右边的 shell 命令 */
+    private fun shPipe(pipeCmd: String, input: String): String = runCatching {
+        val cwd = _state.value.repoPath.ifBlank { workspacePath() }
+        val proc = ProcessBuilder("/system/bin/sh", "-c", pipeCmd)
+            .directory(File(cwd).takeIf { it.isDirectory })
+            .redirectErrorStream(true)
+            .start()
+        proc.outputStream.use { it.write(input.toByteArray()); it.flush() }
+        val out = proc.inputStream.bufferedReader().readText()
+        proc.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)
+        out.trimEnd('\n')
+    }.getOrElse { "（管道执行失败：${it.message}）" }
+
     fun runTerminal(raw: String) {
         val input = raw.trim()
         if (input.isEmpty()) return
         if (_state.value.termRunning) return
-        termSay("❯ $input", 1)
-        val argv = input.split(Regex("\\s+"))
+        termSay("$ $input", 1)
+
         viewModelScope.launch {
             _state.update { it.copy(termRunning = true) }
             runCatching {
-                when (argv.first()) {
-                    "git" -> runGitCommand(input, argv.drop(1))
-                    "gh" -> runGhCommand(input, argv.drop(1))
-                    else -> runShellCommand(input)
+                // 先按第一个管道切开：左边可能是内置命令，右边一定是 shell
+                val segs = splitTopLevelPipes(input)
+                val head = segs.first()
+                val tail = segs.drop(1)
+                val argvs = head.trim().split(Regex("\\s+"))
+                val builtin = argvs.firstOrNull()
+
+                if (builtin == "git" || builtin == "gh") {
+                    val cap = StringBuilder()
+                    termCapture = cap
+                    try {
+                        if (builtin == "git") runGitCommand(argvs.drop(1)) else runGhCommand(argvs.drop(1))
+                    } finally {
+                        termCapture = null
+                    }
+                    var text = cap.toString().trimEnd('\n')
+                    if (text.isEmpty()) text = ""
+                    if (tail.isEmpty()) {
+                        if (text.isNotEmpty()) termSay(text)
+                    } else {
+                        var piped = text
+                        tail.forEach { p -> piped = withContext(Dispatchers.IO) { shPipe(p, piped) } }
+                        if (piped.isNotBlank()) termSay(piped)
+                    }
+                } else {
+                    val cwd = _state.value.repoPath.ifBlank { workspacePath() }
+                    if (!File(cwd).isDirectory) {
+                        throw GitException("工作目录不存在：$cwd")
+                    }
+                    val (out, code) = withContext(Dispatchers.IO) { shExec(input) }
+                    if (out.isNotBlank()) termSay(out)
+                    if (code != 0) termSay("（退出码 $code）", 2)
                 }
             }.onFailure { e -> termSay(e.message ?: "命令执行失败", 2) }
             _state.update { it.copy(termRunning = false) }
         }
     }
 
-    private fun requireRepoOrThrow(): String {
+    /** 按 | 切分，跳过引号内的竖线 */
+    private fun splitTopLevelPipes(line: String): List<String> {
+        val out = mutableListOf<String>()
+        val cur = StringBuilder()
+        var quote: Char? = null
+        for (c in line) {
+            when {
+                quote != null -> { cur.append(c); if (c == quote) quote = null }
+                c == '\'' || c == '"' -> { quote = c; cur.append(c) }
+                c == '|' -> { out.add(cur.toString().trim()); cur.setLength(0) }
+                else -> cur.append(c)
+            }
+        }
+        out.add(cur.toString().trim())
+        return out
+    }
+
+    private fun repoOrThrow(): String {
         val path = _state.value.repoPath
-        if (path.isBlank()) throw GitException("还没有打开仓库，先回「仓库」页打开一个")
+        if (path.isBlank()) throw GitException("还没有打开仓库：先回「仓库」页打开一个")
         return path
     }
 
-    private suspend fun runGitCommand(raw: String, args: List<String>) {
-        val path = _state.value.repoPath
-        // 没有打开仓库时仍允许看版本/帮助
-        if (path.isBlank() && args.firstOrNull() !in listOf("--version", "help")) {
-            throw GitException("还没有打开仓库，先回「仓库」页打开一个")
-        }
+    private suspend fun runGitCommand(args: List<String>) {
         val sub = args.firstOrNull() ?: "help"
-        val rest = args.drop(1)
+        val rest = args.drop(1).filter { it != "-v" && it != "--verbose" }
+        if (sub == "--version" || sub == "version") {
+            termSay("gitstudio git 0.6 (C11 内置内核)")
+            return
+        }
+        val path = repoOrThrow()
 
         when (sub) {
-            "--version" -> termSay("gitstudio git core 0.5（C11 内置实现，无外部 git 二进制）")
             "status" -> {
                 val changes = withContext(Dispatchers.IO) { engine.status(path) }
+                val branch = _state.value.branch
                 if (changes.isEmpty()) {
-                    termSay("On branch ${_state.value.branch}\nnothing to commit, working tree clean")
+                    termSay("On branch $branch\nnothing to commit, working tree clean")
                 } else {
-                    val sb = StringBuilder("On branch ${_state.value.branch}\n")
-                    changes.filter { it.isStaged }.forEach { sb.append("  staged:   ${it.path}\n") }
-                    changes.filter { !it.isStaged }.forEach { sb.append("  unstaged: ${it.path} (${it.staged}${it.worktree})\n") }
-                    sb.append("${changes.size} 个文件有改动")
-                    termSay(sb.toString())
+                    val staged = changes.filter { it.isStaged }
+                    val unstaged = changes.filter { !it.isStaged && !it.isUntracked }
+                    val untracked = changes.filter { it.isUntracked }
+                    val sb = StringBuilder("On branch $branch\n")
+                    if (staged.isNotEmpty()) {
+                        sb.append("Changes to be committed:\n")
+                        staged.forEach { sb.append("        modified:   ${it.path}\n") }
+                    }
+                    if (unstaged.isNotEmpty()) {
+                        sb.append("Changes not staged for commit:\n")
+                        unstaged.forEach { sb.append("        modified:   ${it.path}\n") }
+                    }
+                    if (untracked.isNotEmpty()) {
+                        sb.append("Untracked files:\n")
+                        untracked.forEach { sb.append("        ${it.path}\n") }
+                    }
+                    termSay(sb.toString().trimEnd())
                 }
             }
             "log" -> {
-                val limit = rest.firstOrNull { it.all { c -> c.isDigit() } }?.toIntOrNull() ?: 10
-                val commits = withContext(Dispatchers.IO) { engine.log(path, "HEAD", limit) }
-                if (commits.isEmpty()) termSay("（还没有提交）")
-                else commits.forEach {
-                    termSay("${it.sha.take(7)} ${it.summary}\n        ${it.author}  ${java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(it.timeSeconds * 1000))}")
+                val raw = rest.filter { !it.startsWith("-") }
+                val limit = when {
+                    rest.contains("-1") || raw.firstOrNull() == "1" -> 1
+                    rest.contains("-5") -> 5
+                    raw.firstOrNull()?.toIntOrNull() != null -> raw.first().toInt()
+                    else -> 15
                 }
+                val oneline = rest.contains("--oneline")
+                val commits = withContext(Dispatchers.IO) { engine.log(path, "HEAD", limit) }
+                if (commits.isEmpty()) {
+                    termSay("fatal: 还没有任何提交")
+                } else if (oneline) {
+                    commits.forEach { termSay("${it.sha.take(7)} ${it.summary}") }
+                } else {
+                    val fmt = java.text.SimpleDateFormat("EEE MMM d HH:mm:ss yyyy", java.util.Locale.ENGLISH)
+                    commits.forEach {
+                        termSay(
+                            "commit ${it.sha}\nAuthor: ${it.author} <${it.email}>\nDate:   ${fmt.format(java.util.Date(it.timeSeconds * 1000))}\n\n    ${it.summary}\n"
+                        )
+                    }
+                }
+            }
+            "branch", "br" -> {
+                val list = withContext(Dispatchers.IO) { engine.branches(path) }
+                val newName = rest.firstOrNull { !it.startsWith("-") }
+                if (newName != null) {
+                    withContext(Dispatchers.IO) { engine.createBranch(path, newName) }
+                    termSay("已创建分支 $newName")
+                    refresh()
+                } else if (rest.contains("-d") || rest.contains("-D")) {
+                    val target = rest.lastOrNull { !it.startsWith("-") } ?: throw GitException("用法：git branch -d <name>")
+                    withContext(Dispatchers.IO) { engine.deleteBranch(path, target) }
+                    termSay("已删除分支 $target")
+                    refresh()
+                } else if (list.isEmpty()) {
+                    termSay("（还没有分支）")
+                } else {
+                    list.forEach { termSay(if (it.isHead) "* \u001b[32m${it.name}\u001b[0m" else "  ${it.name}") }
+                }
+            }
+            "checkout", "switch" -> {
+                val target = rest.firstOrNull { !it.startsWith("-") } ?: throw GitException("用法：git checkout <branch|rev>")
+                withContext(Dispatchers.IO) { engine.checkout(path, target) }
+                termSay("Switched to '$target'")
+                refresh()
             }
             "remote" -> {
                 val r = effectiveRemote()
                 if (r.url.isBlank()) termSay("（没有配置远程）")
-                else termSay("origin\t${r.url} (fetch)\norigin\t${r.url} (push)")
-            }
-            "branch" -> {
-                val list = withContext(Dispatchers.IO) { engine.branches(path) }
-                list.forEach { termSay(if (it.isHead) "* ${it.name}" else "  ${it.name}") }
+                else if (rest.contains("-v")) {
+                    termSay("origin\t${r.url} (fetch)\norigin\t${r.url} (push)")
+                } else termSay("origin")
             }
             "rev-parse" -> {
                 val rev = rest.firstOrNull() ?: "HEAD"
                 val sha = withContext(Dispatchers.IO) { NativeGit.resolve(path, rev) }
-                termSay(sha?.trim().orEmpty().ifBlank { "fatal: 解析不到 $rev" })
+                termSay(sha?.trim().orEmpty().ifBlank { "fatal: ambiguous argument '$rev'" })
             }
             "add" -> {
+                val flags = rest.filter { it.startsWith("-") }
                 val target = rest.lastOrNull { !it.startsWith("-") }
-                withContext(Dispatchers.IO) {
-                    if (target == null || rest.contains("-A") || rest.contains("--all") || target == ".") {
-                        engine.status(path).forEach { engine.stage(path, it.path) }
-                        "已暂存全部改动"
+                val msg = withContext(Dispatchers.IO) {
+                    if (flags.contains("-A") || flags.contains("--all") || target == null || target == ".") {
+                        val all = engine.status(path)
+                        all.forEach { engine.stage(path, it.path) }
+                        "已暂存 ${all.size} 个文件"
                     } else {
                         engine.stage(path, target)
                         "已暂存 $target"
                     }
-                }.let { termSay(it) }
+                }
+                termSay(msg)
+                refresh()
+            }
+            "reset", "unstage", "restore" -> {
+                val staged = rest.contains("--staged")
+                val target = rest.lastOrNull { !it.startsWith("-") }
+                val msg = withContext(Dispatchers.IO) {
+                    if (target == null) {
+                        val all = engine.status(path).filter { it.isStaged }
+                        all.forEach { engine.unstage(path, it.path) }
+                        "已取消暂存 ${all.size} 个文件"
+                    } else if (rest.contains("--hard") || staged) {
+                        engine.unstage(path, target)
+                        "已取消暂存 $target"
+                    } else {
+                        engine.discard(path, target)
+                        "已还原 $target"
+                    }
+                }
+                termSay(msg)
+                refresh()
             }
             "commit" -> {
-                val msgIdx = rest.indexOfFirst { it == "-m" }
-                val message = if (msgIdx >= 0) rest.drop(msgIdx + 1).joinToString(" ").trim('"', '\'')
+                val mIdx = rest.indexOfFirst { it == "-m" }
+                val message = if (mIdx >= 0) rest.drop(mIdx + 1).joinToString(" ").trim('"', '\'')
                 else throw GitException("用法：git commit -m \"提交信息\"")
                 val (author, email) = settingsStore.identity(engine)
                 val sha = withContext(Dispatchers.IO) {
@@ -1317,13 +1520,56 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 termSay("[${_state.value.branch} ${sha.take(7)}] $message")
                 refresh()
             }
+            "diff" -> {
+                val target = rest.lastOrNull { !it.startsWith("-") }
+                val staged = rest.contains("--staged") || rest.contains("--cached")
+                val text = withContext(Dispatchers.IO) {
+                    if (target != null) engine.diff(path, target, staged)
+                    else engine.status(path).joinToString("\n") { engine.diff(path, it.path, staged) }
+                }
+                termSay(if (text.isBlank()) "（没有差异）" else text)
+            }
+            "show" -> {
+                val rev = rest.firstOrNull { !it.startsWith("-") } ?: "HEAD"
+                val sha = withContext(Dispatchers.IO) { NativeGit.resolve(path, rev) }?.trim().orEmpty()
+                if (sha.isBlank()) throw GitException("unknown revision: $rev")
+                val info = withContext(Dispatchers.IO) { engine.log(path, sha, 1) }.firstOrNull()
+                val fmt = java.text.SimpleDateFormat("EEE MMM d HH:mm:ss yyyy", java.util.Locale.ENGLISH)
+                termSay(
+                    "commit ${info?.sha ?: sha}\nAuthor: ${info?.author ?: ""} <${info?.email ?: ""}>\n" +
+                        "Date:   ${info?.let { fmt.format(java.util.Date(it.timeSeconds * 1000)) } ?: ""}\n\n    ${info?.summary ?: ""}"
+                )
+                val files = withContext(Dispatchers.IO) { engine.treeFiles(path, 400) }
+                if (rest.contains("--stat")) {
+                    files.take(60).forEach { termSay("  ${it.path}") }
+                }
+            }
+            "tag" -> {
+                val name = rest.firstOrNull { !it.startsWith("-") }
+                if (name == null) {
+                    termSay("（用 git tag <name> 打标签）")
+                } else {
+                    withContext(Dispatchers.IO) { engine.createTag(path, name, null) }
+                    termSay("已打标签 $name")
+                    refresh()
+                }
+            }
+            "stash" -> {
+                if (rest.contains("pop") || rest.contains("apply")) {
+                    withContext(Dispatchers.IO) { engine.stashPop(path) }
+                    termSay("已恢复 stash")
+                } else {
+                    val msg = withContext(Dispatchers.IO) { engine.stash(path, null) }
+                    termSay("Saved working directory: $msg")
+                }
+                refresh()
+            }
             "push" -> {
                 val remote = effectiveRemote()
-                if (remote.url.isBlank()) throw GitException("没有远程地址：先 git remote add origin <url>，或在设置里填 Token")
-                val branch = _state.value.branch
+                if (remote.url.isBlank()) throw GitException("fatal: 没有远程地址，先在设置里配 Token，或 git remote add origin <url>")
                 termSay("枚举远端引用…")
                 val msg = withContext(Dispatchers.IO) {
-                    engine.push(path, remote, branch) { step -> termSay("  · $step") }
+                    engine.push(path, remote, _state.value.branch) { step -> termSay("  · $step") }
                 }
                 termSay(msg)
                 finishPush(msg)
@@ -1331,11 +1577,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             "pull", "fetch" -> {
                 val remote = effectiveRemote()
-                if (remote.url.isBlank()) throw GitException("没有远程地址")
-                val branch = _state.value.branch
-                val fetched = withContext(Dispatchers.IO) { engine.fetch(path, remote, branch) }
-                termSay("已更新到 ${fetched.sha.take(7)}（${if (fetched.upToDate) "本来就是最新" else "收到 ${fetched.objectCount} 个对象"}）")
+                if (remote.url.isBlank()) throw GitException("fatal: 没有远程地址")
+                val fetched = withContext(Dispatchers.IO) { engine.fetch(path, remote, _state.value.branch) }
+                termSay("From ${remote.url}\n   已更新到 ${fetched.sha.take(7)}（${if (fetched.upToDate) "Already up to date" else "收到 ${fetched.objectCount} 个对象"}）")
                 refresh()
+            }
+            "sync" -> {
+                sync()
+                termSay("已在仓库页开始同步（先拉后推）")
             }
             "config" -> {
                 val (author, email) = settingsStore.identity(engine)
@@ -1343,79 +1592,176 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             "ls-files" -> {
                 val files = withContext(Dispatchers.IO) { engine.treeFiles(path) }
-                files.take(300).forEach { termSay(it.path) }
-                if (files.size > 300) termSay("… 共 ${files.size} 个文件")
+                files.take(400).forEach { termSay(it.path) }
+                if (files.size > 400) termSay("… 共 ${files.size} 个文件")
             }
-            "help" -> termSay(
-                "内置支持：status / log [n] / remote / branch / rev-parse <rev> / add -A|<path> / " +
-                    "commit -m \"msg\" / push / pull / fetch / config / ls-files"
+            "init" -> {
+                withContext(Dispatchers.IO) { engine.init(path) }
+                termSay("Initialized empty Git repository in $path/.git/")
+                refresh()
+            }
+            "clone" -> {
+                val url = rest.firstOrNull { !it.startsWith("-") } ?: throw GitException("用法：git clone <url> [dir]")
+                val dir = rest.dropWhile { it != url }.getOrNull(1) ?: url.substringAfterLast('/').removeSuffix(".git")
+                termSay("Cloning into '$dir'…")
+                val target = File(workspacePath(), dir).absolutePath
+                File(target).mkdirs()
+                withContext(Dispatchers.IO) {
+                    engine.init(target)
+                    engine.clone(target, RemoteConfig(url = url, token = effectiveRemote().token, branch = "main"), "main")
+                }
+                termSay("done.")
+            }
+            "help", "--help" -> termSay(
+                "内置子命令：status / log [n] [--oneline] / branch [-d] / checkout / switch / remote [-v] /\n" +
+                    "  rev-parse / add -A|<path> / reset [--staged] / commit -m \"msg\" / diff [--staged] [path] /\n" +
+                    "  show [rev] / tag <name> / stash [pop] / push / pull / fetch / sync / config / ls-files / init / clone"
             )
-            else -> throw GitException("git $sub：内置引擎还不支持这个子命令（当前支持 status/log/remote/branch/push/pull/add/commit/config/ls-files）")
+            else -> throw GitException("git: '$sub' 不在内置内核里（当前支持见 git help）")
         }
-        if (raw.contains("-v") && sub == "push") termSay("（-v 的逐步输出已经在上面的 · 行里）")
     }
 
-    private suspend fun runGhCommand(raw: String, args: List<String>) {
+    private suspend fun runGhCommand(args: List<String>) {
         val token = effectiveRemote().token.ifBlank { settingsStore.current.remote.token }
+        if (token.isBlank()) throw GitException("没有 Token：去设置 → 远程 里填一个")
         val sub = args.firstOrNull() ?: "help"
+        val rest = args.drop(1)
+
         when (sub) {
             "auth" -> {
-                if (token.isBlank()) throw GitException("没有 Token：去设置 → 远程 里填一个")
                 val acc = withContext(Dispatchers.IO) { githubApi.account(token) }
-                termSay("账户：${acc.login}\nscope：${acc.scopes.ifBlank { "(fine-grained token)" }}\n可建仓：${if (acc.canCreateRepo) "是" else "否（缺 repo / Administration 权限）"}")
+                termSay(
+                    "github.com\n  ✓ Logged in to github.com account ${acc.login} (token)\n" +
+                        "  - scopes: ${acc.scopes.ifBlank { "(fine-grained)" }}\n" +
+                        "  - 可建仓: ${if (acc.canCreateRepo) "是" else "否（缺 repo 权限）"}"
+                )
             }
             "repo" -> {
-                val action = args.getOrNull(1) ?: "view"
-                if (action == "create") {
-                    val name = args.getOrNull(2) ?: File(requireRepoOrThrow()).name
-                    val isPrivate = !args.contains("--public")
-                    if (token.isBlank()) throw GitException("没有 Token")
-                    val url = withContext(Dispatchers.IO) { githubApi.createRepo(token, name, isPrivate) }
-                    rememberRemote(url, _state.value.branch)
-                    termSay("✓ Created repository ${url.removePrefix("https://github.com/").removeSuffix(".git")}\n${url}")
-                } else {
-                    val slugArg = args.getOrNull(2)
-                    val slug = slugArg?.split("/")?.takeIf { it.size == 2 }
-                        ?: com.gitstudio.editor.core.parseGitHubSlug(effectiveRemote().url)?.let { listOf(it.first, it.second) }
-                        ?: throw GitException("用法：gh repo view owner/name")
-                    if (token.isBlank()) throw GitException("没有 Token")
-                    val probe = withContext(Dispatchers.IO) {
-                        runCatching { githubApi.repoProbe(token, slug[0], slug[1]) }
+                val action = rest.firstOrNull() ?: "view"
+                val targets = rest.drop(1).filter { !it.startsWith("-") }
+                when (action) {
+                    "create" -> {
+                        val name = targets.firstOrNull() ?: File(repoOrThrow()).name
+                        val isPrivate = !rest.contains("--public")
+                        val url = withContext(Dispatchers.IO) { githubApi.createRepo(token, name, isPrivate) }
+                        rememberRemote(url, _state.value.branch)
+                        termSay("✓ Created repository ${url.removePrefix("https://github.com/").removeSuffix(".git")} on GitHub\n  ${url}")
                     }
-                    probe.onSuccess { p ->
-                        termSay("HTTP ${p.code}  ${slug[0]}/${slug[1]}")
-                        if (p.body.isNotBlank()) termSay(p.body.take(600))
-                        if (p.code == 200) termSay("✓ 仓库存在（private=${p.privateRepo}，default_branch=${p.defaultBranch.ifBlank { "空仓库" }}）")
-                    }.onFailure { e -> throw GitException(e.message ?: "请求失败") }
+                    "list" -> {
+                        val (code, body) = withContext(Dispatchers.IO) { githubApi.rawGet(token, "/user/repos?per_page=30&sort=updated") }
+                        if (code != 200) { termSay("HTTP $code\n${body.take(400)}") } else {
+                            val arr = org.json.JSONArray(body)
+                            for (i in 0 until arr.length()) {
+                                val o = arr.getJSONObject(i)
+                                termSay("${o.optString("full_name")}\t${if (o.optBoolean("private")) "private" else "public"}")
+                            }
+                        }
+                    }
+                    "delete" -> {
+                        val slug = targets.firstOrNull()?.split("/")?.takeIf { it.size == 2 }
+                            ?: com.gitstudio.editor.core.parseGitHubSlug(effectiveRemote().url)?.let { listOf(it.first, it.second) }
+                            ?: throw GitException("用法：gh repo delete owner/name --yes")
+                        val (code, body) = withContext(Dispatchers.IO) {
+                            githubApi.rawDelete(token, "/repos/${slug[0]}/${slug[1]}")
+                        }
+                        termSay(if (code == 204) "✓ Deleted repository ${slug[0]}/${slug[1]}" else "HTTP $code\n${body.take(400)}")
+                    }
+                    "view", "info" -> {
+                        val slug = targets.firstOrNull()?.split("/")?.takeIf { it.size == 2 }
+                            ?: com.gitstudio.editor.core.parseGitHubSlug(effectiveRemote().url)?.let { listOf(it.first, it.second) }
+                            ?: throw GitException("用法：gh repo view owner/name")
+                        val probe = withContext(Dispatchers.IO) { githubApi.repoProbe(token, slug[0], slug[1]) }
+                        if (probe.code == 200) {
+                            termSay(
+                                "${slug[0]}/${slug[1]}\n" +
+                                    "  http ${probe.code} · ${if (probe.privateRepo) "private" else "public"} · default ${probe.defaultBranch.ifBlank { "(空仓库)" }}"
+                            )
+                        } else {
+                            termSay("HTTP ${probe.code}\n${probe.body.take(600)}")
+                        }
+                    }
+                    "clone" -> {
+                        val slug = targets.firstOrNull() ?: throw GitException("用法：gh repo clone owner/name")
+                        val dir = targets.getOrNull(1) ?: slug.substringAfterLast('/')
+                        val url = "https://github.com/$slug.git"
+                        termSay("Cloning into '$dir'…")
+                        val target = File(workspacePath(), dir).absolutePath
+                        File(target).mkdirs()
+                        withContext(Dispatchers.IO) {
+                            engine.init(target)
+                            engine.clone(target, RemoteConfig(url = url, token = token, branch = "main"), "main")
+                        }
+                        termSay("done.")
+                    }
+                }
+            }
+            "pr", "issue" -> {
+                val slug = com.gitstudio.editor.core.parseGitHubSlug(effectiveRemote().url)
+                    ?: throw GitException("先给当前仓库配远程，或用 gh api /repos/owner/name/pulls")
+                val kind = if (sub == "pr") "pulls" else "issues"
+                val (code, body) = withContext(Dispatchers.IO) {
+                    githubApi.rawGet(token, "/repos/${slug.first}/${slug.second}/$kind?per_page=15&state=all")
+                }
+                if (code != 200) { termSay("HTTP $code\n${body.take(400)}") } else {
+                    val arr = org.json.JSONArray(body)
+                    if (arr.length() == 0) termSay("No ${kind} found")
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        termSay("#${o.optInt("number")}\t${o.optString("state")}\t${o.optString("title")}")
+                    }
+                }
+            }
+            "release" -> {
+                val slug = com.gitstudio.editor.core.parseGitHubSlug(effectiveRemote().url)
+                    ?: throw GitException("先给当前仓库配远程")
+                val (code, body) = withContext(Dispatchers.IO) {
+                    githubApi.rawGet(token, "/repos/${slug.first}/${slug.second}/releases?per_page=15")
+                }
+                if (code != 200) { termSay("HTTP $code\n${body.take(400)}") } else {
+                    val arr = org.json.JSONArray(body)
+                    if (arr.length() == 0) termSay("no releases")
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        termSay("${o.optString("tag_name")}\t${o.optString("name")}\t${o.optString("published_at")}")
+                    }
+                }
+            }
+            "workflow", "run" -> {
+                val slug = com.gitstudio.editor.core.parseGitHubSlug(effectiveRemote().url)
+                    ?: throw GitException("先给当前仓库配远程")
+                val (code, body) = withContext(Dispatchers.IO) {
+                    githubApi.rawGet(token, "/repos/${slug.first}/${slug.second}/actions/runs?per_page=10")
+                }
+                if (code != 200) { termSay("HTTP $code\n${body.take(400)}") } else {
+                    val arr = org.json.JSONObject(body).optJSONArray("workflow_runs")
+                    if (arr == null || arr.length() == 0) termSay("no workflow runs") else {
+                        for (i in 0 until arr.length()) {
+                            val o = arr.getJSONObject(i)
+                            termSay("#${o.optInt("run_number")}\t${o.optString("status")}/${o.optString("conclusion")}\t${o.optString("head_branch")}\t${o.optString("name")}")
+                        }
+                    }
                 }
             }
             "api" -> {
-                val pathArg = args.getOrNull(1) ?: throw GitException("用法：gh api /repos/owner/name")
-                if (token.isBlank()) throw GitException("没有 Token")
-                val resp = withContext(Dispatchers.IO) { githubApi.rawGet(token, pathArg) }
+                val target = rest.firstOrNull() ?: throw GitException("用法：gh api /repos/owner/name")
+                val method = when {
+                    rest.contains("-X") -> rest[rest.indexOf("-X") + 1].uppercase()
+                    rest.contains("--method") -> rest[rest.indexOf("--method") + 1].uppercase()
+                    else -> "GET"
+                }
+                val bodyIdx = rest.indexOfFirst { it == "-f" || it == "--field" || it == "-d" }
+                val payload = if (bodyIdx >= 0) rest.getOrNull(bodyIdx + 1) else null
+                val resp = withContext(Dispatchers.IO) { githubApi.rawCall(token, method, target, payload) }
                 termSay("HTTP ${resp.first}")
-                termSay(resp.second.take(1500))
+                if (resp.second.isNotBlank()) termSay(resp.second.take(3000))
             }
-            "help" -> termSay("内置支持：auth status / repo view [owner/name] / repo create <name> [--public] / api <path>")
-            else -> throw GitException("gh $sub：暂时只支持 auth / repo / api")
+            "help", "--help" -> termSay(
+                "内置：auth status / repo view|create|list|delete|clone / pr / issue / release / workflow /\n" +
+                    "  api [GET|POST] <path> [-f '{\"k\":\"v\"}']\n" +
+                    "任意 GitHub REST 接口都可以用 gh api 打通。"
+            )
+            else -> throw GitException("gh: 不认识的命令 '$sub'（gh help 看列表）")
         }
-    }
-
-    private suspend fun runShellCommand(raw: String) {
-        val cwd = _state.value.repoPath.ifBlank { workspacePath() }
-        val result = withContext(Dispatchers.IO) {
-            runCatching {
-                val proc = ProcessBuilder("/system/bin/sh", "-c", raw)
-                    .directory(File(cwd).takeIf { it.isDirectory })
-                    .redirectErrorStream(true)
-                    .start()
-                val out = proc.inputStream.bufferedReader().readText()
-                val done = proc.waitFor(15, java.util.concurrent.TimeUnit.SECONDS)
-                if (!done) proc.destroy()
-                out
-            }.getOrElse { e -> "sh: ${e.message}" }
-        }
-        if (result.isBlank()) termSay("（没有输出）") else termSay(result.trimEnd())
     }
 
     fun checkRemoteUpdate(silent: Boolean = false) {

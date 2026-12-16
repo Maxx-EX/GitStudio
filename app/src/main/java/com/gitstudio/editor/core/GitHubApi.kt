@@ -241,6 +241,27 @@ class GitHubApi(private val defaultRepo: String = "Maxx-EX/GitStudio") {
         )
     }
 
+    /** 任意方法 + 可选 JSON 体，终端 gh api 用 */
+    fun rawCall(token: String, method: String, path: String, jsonBody: String? = null): Pair<Int, String> {
+        val url = if (path.startsWith("http")) path else "https://api.github.com" + if (path.startsWith("/")) path else "/$path"
+        val builder = Request.Builder()
+            .url(url)
+            .addHeader("Authorization", "Bearer $token")
+            .addHeader("Accept", "application/vnd.github+json")
+            .addHeader("User-Agent", "GitStudio/Android")
+        val body = (jsonBody ?: "").toRequestBody("application/json".toMediaType())
+        when (method.uppercase()) {
+            "POST" -> builder.post(body)
+            "PUT" -> builder.put(body)
+            "PATCH" -> builder.patch(body)
+            "DELETE" -> builder.delete()
+            else -> builder.get()
+        }
+        return http.newCall(builder.build()).execute().use { resp -> resp.code to resp.body?.string().orEmpty() }
+    }
+
+    fun rawDelete(token: String, path: String): Pair<Int, String> = rawCall(token, "DELETE", path)
+
     private fun apiGet(token: String, path: String): JSONObject {
         val request = Request.Builder()
             .url("https://api.github.com$path")

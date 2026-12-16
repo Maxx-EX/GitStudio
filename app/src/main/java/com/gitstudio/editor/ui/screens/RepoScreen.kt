@@ -536,6 +536,15 @@ fun RepoScreen(
         }
 
         item {
+            TerminalPanel(
+                vm = vm,
+                state = state,
+                embedded = true,
+                onExpand = onOpenTerminal
+            )
+        }
+
+        item {
             val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
             SectionCard(
                 title = "远程地址",
