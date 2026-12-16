@@ -92,6 +92,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gitstudio.editor.MainViewModel
@@ -265,6 +266,7 @@ fun AppRoot(vm: MainViewModel) {
                         Box(
                             Modifier
                                 .align(Alignment.TopEnd)
+                                .zIndex(20f)
                                 .statusBarsPadding()
                                 .padding(top = 6.dp, end = 10.dp)
                                 .size(40.dp)
@@ -401,7 +403,7 @@ fun AppRoot(vm: MainViewModel) {
 }
 
 
-private const val CURRENT_VERSION = "0.42.0"
+private const val CURRENT_VERSION = "0.43.0"
 
 /** 更新弹窗：不用系统 AlertDialog，改成和主界面同一套玻璃卡片。 */
 @Composable
