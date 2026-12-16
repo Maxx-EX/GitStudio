@@ -1918,6 +1918,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** 取形如 -t "标题" 的参数值，支持 --key=value */
+    private fun argOf(args: List<String>, key: String): String? {
+        for (i in args.indices) {
+            val a = args[i]
+            if (a == key) return args.getOrNull(i + 1)
+            if (a.startsWith("$key=")) return a.substringAfter("=")
+        }
+        return null
+    }
+
     private suspend fun runGhCommand(args: List<String>) {
         val token = effectiveRemote().token.ifBlank { settingsStore.current.remote.token }
         if (token.isBlank()) throw GitException("没有 Token：去设置 → 远程 里填一个")
@@ -2061,10 +2071,42 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             "pr", "issue" -> {
                 val slug = com.gitstudio.editor.core.parseGitHubSlug(effectiveRemote().url)
+                    ?: throw GitException("先给当前仓库配远程")
+                if (sub == "pr" && rest.firstOrNull() == "create") {
+                    val title = argOf(rest, "-t") ?: argOf(rest, "--title")
+                        ?: throw GitException("用法：gh pr create -t \"标题\" [-b \"说明\"] [--base main] [--draft]")
+                    val bodyText = argOf(rest, "-b") ?: argOf(rest, "--body") ?: ""
+                    val baseBranch = argOf(rest, "--base") ?: "main"
+                    val headBranch = argOf(rest, "--head") ?: _state.value.branch.ifBlank { "main" }
+                    val draft = rest.contains("--draft")
+                    val payload = org.json.JSONObject()
+                        .put("title", title)
+                        .put("head", headBranch)
+                        .put("base", baseBranch)
+                        .put("body", bodyText)
+                        .put("draft", draft)
+                        .toString()
+                    val (code, body) = withContext(Dispatchers.IO) {
+                        githubApi.rawCall(token, "POST", "/repos/${slug.first}/${slug.second}/pulls", payload)
+                    }
+                    if (code == 201) {
+                        val o = org.json.JSONObject(body)
+                        termSay("✓ 已建 PR #${o.optInt("number")}：${o.optString("html_url")}")
+                    } else {
+                        termSay("HTTP $code", 2)
+                        termSay(body.take(500), 2)
+                        if (code == 422) {
+                            termSay("")
+                            termSay("常见原因：head 分支还没推上去；或 base 与 head 相同；或这两个分支之间没有新提交")
+                        }
+                    }
+                    return@runGhCommand
+                }
+                val slug2 = slug
                     ?: throw GitException("先给当前仓库配远程，或用 gh api /repos/owner/name/pulls")
                 val kind = if (sub == "pr") "pulls" else "issues"
                 val (code, body) = withContext(Dispatchers.IO) {
-                    githubApi.rawGet(token, "/repos/${slug.first}/${slug.second}/$kind?per_page=15&state=all")
+                    githubApi.rawGet(token, "/repos/${slug2.first}/${slug2.second}/$kind?per_page=15&state=all")
                 }
                 if (code != 200) { termSay("HTTP $code\n${body.take(400)}") } else {
                     val arr = org.json.JSONArray(body)
@@ -2145,6 +2187,79 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             termSay("✓ 已触发 workflow $key（ref=$ref）")
                             termSay("  几秒后 gh run list 能看见它")
                         } else termSay("HTTP $code\n${body.take(400)}", 2)
+                    }
+                    "doctor", "why" -> {
+                        // 本地 yml 自检 + 远端状态对照，直接回答“为什么没跑起来”
+                        val root = File(_state.value.repoPath, ".github/workflows")
+                        if (!root.isDirectory) {
+                            termSay("✗ 本地没有 .github/workflows 目录", 2)
+                            termSay("  先在仓库根目录建 .github/workflows/xxx.yml，再提交并推到默认分支")
+                            return@runGhCommand
+                        }
+                        val files = root.listFiles { f -> f.isFile && (f.name.endsWith(".yml") || f.name.endsWith(".yaml")) }
+                            .orEmpty().sortedBy { it.name }
+                        if (files.isEmpty()) {
+                            termSay("✗ .github/workflows 里没有 .yml 文件（扩展名必须是 yml/yaml，不能是 .txt）", 2)
+                            return@runGhCommand
+                        }
+                        val (c1, b1) = withContext(Dispatchers.IO) {
+                            githubApi.rawGet(token, "$base2/actions/workflows?per_page=100")
+                        }
+                        val remoteWf = mutableMapOf<String, org.json.JSONObject>()
+                        if (c1 == 200) {
+                            org.json.JSONObject(b1).optJSONArray("workflows")?.let { arr ->
+                                for (i in 0 until arr.length()) {
+                                    val o = arr.getJSONObject(i)
+                                    remoteWf[o.optString("path")] = o
+                                }
+                            }
+                        }
+                        val (c2, b2) = withContext(Dispatchers.IO) {
+                            githubApi.rawGet(token, "$base2/actions/permissions")
+                        }
+                        if (c2 == 200 && !org.json.JSONObject(b2).optBoolean("enabled", true)) {
+                            termSay("✗ 这个仓库的 Actions 整体被关掉了（enabled=false）", 2)
+                            termSay("  去网页 Settings → Actions → General 打开，或看是不是组织策略")
+                        }
+                        termSay("本地 workflow 共 ${files.size} 个：")
+                        files.forEach { f ->
+                            val text = runCatching { f.readText() }.getOrDefault("")
+                            val path = ".github/workflows/${f.name}"
+                            val onLine = text.lines().firstOrNull { it.trimStart().startsWith("on:") }?.trim()
+                            val events = when {
+                                onLine == null -> "缺少 on:"
+                                onLine.removePrefix("on:").isNotBlank() -> onLine.removePrefix("on:").trim()
+                                else -> text.lines().dropWhile { !it.trimStart().startsWith("on:") }.drop(1)
+                                    .takeWhile { it.startsWith(" ") || it.trim().isEmpty() }
+                                    .mapNotNull { l -> l.trim().substringBefore(":").takeIf { it.isNotBlank() && !l.trim().startsWith("#") } }
+                                    .joinToString(", ")
+                            }
+                            val remote = remoteWf[path]
+                            val state = remote?.optString("state") ?: "远端未识别"
+                            termSay("")
+                            termSay("· ${f.name}")
+                            termSay("  触发：${events.ifBlank { "未解析到" }}")
+                            termSay("  远端：$state")
+                            when {
+                                remote == null -> {
+                                    termSay("  → 远端没有这个 workflow：文件可能只在本地/别的分支，先推到默认分支", 2)
+                                }
+                                state == "disabled_manually" -> {
+                                    termSay("  → 被手动禁用了：gh workflow enable ${f.name}", 2)
+                                }
+                                state == "disabled_inactivity" -> {
+                                    termSay("  → 长期不活跃被自动禁用：gh workflow enable ${f.name}", 2)
+                                }
+                                events.contains("workflow_dispatch") && !events.contains("push") -> {
+                                    termSay("  → 只能手动触发：gh workflow run ${f.name} --ref ${_state.value.branch.ifBlank { "main" }}")
+                                }
+                                else -> termSay("  → 状态正常，推一次提交或手动 run 验证")
+                            }
+                            if (text.contains("secrets.") && !text.contains("secrets.GITHUB_TOKEN")) {
+                                val names = Regex("secrets\\.([A-Za-z0-9_]+)").findAll(text).map { it.groupValues[1] }.toSet()
+                                termSay("  用到 Secret：${names.joinToString(", ")}（缺了会在运行时报错）")
+                            }
+                        }
                     }
                     "enable", "disable" -> {
                         val key = rest.getOrNull(1) ?: throw GitException("用法：gh workflow $action <文件名|名字|id>")

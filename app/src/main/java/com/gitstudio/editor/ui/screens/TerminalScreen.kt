@@ -146,6 +146,8 @@ fun TerminalPanel(
 ) {
     var input by remember { mutableStateOf("") }
     var histIdx by remember { mutableStateOf(-1) }
+    var searchOpen by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
     val lines = state.termLines
     val focus = remember { FocusRequester() }
@@ -222,6 +224,15 @@ fun TerminalPanel(
                 CircularProgressIndicator(Modifier.size(9.dp), strokeWidth = 1.2.dp, color = TermGreen)
                 Spacer(Modifier.width(6.dp))
             }
+            Text(
+                "搜索",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 9.5.sp,
+                color = if (searchOpen) TermGreen else TermMute,
+                modifier = Modifier
+                    .clickable { searchOpen = !searchOpen; if (!searchOpen) query = "" }
+                    .padding(horizontal = 5.dp, vertical = 2.dp)
+            )
             listOf("诊断" to { vm.runTerminal("diagnose") }, "复制" to {
                 val text = lines.joinToString("\n") { it.text }
                 if (text.isNotBlank()) clipboard.setText(AnnotatedString(text))
@@ -247,6 +258,36 @@ fun TerminalPanel(
                     Icons.Outlined.Close, null, tint = TermMute,
                     modifier = Modifier.size(13.dp).clickable { onClose() }
                 )
+            }
+        }
+        if (searchOpen) {
+            Row(
+                Modifier.fillMaxWidth().background(TermPanel).padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("⌕", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = TermGreen)
+                Spacer(Modifier.width(6.dp))
+                BasicTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    textStyle = androidx.compose.ui.text.TextStyle(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.5.sp,
+                        color = TermText
+                    ),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(TermGreen),
+                    modifier = Modifier.weight(1f)
+                )
+                if (query.isNotEmpty()) {
+                    Text(
+                        "×",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        color = TermMute,
+                        modifier = Modifier.clickable { query = "" }.padding(horizontal = 6.dp)
+                    )
+                }
             }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(TermFrame))
@@ -282,7 +323,19 @@ fun TerminalPanel(
                         )
                     }
                 }
-                items(lines) { line ->
+                val shown = if (query.isBlank()) lines else lines.filter { it.text.contains(query, true) }
+                if (query.isNotBlank()) {
+                    item {
+                        Text(
+                            "匹配 ${shown.size} / ${lines.size} 行 · 点「搜索」关闭过滤",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 9.sp,
+                            color = TermMute,
+                            modifier = Modifier.padding(bottom = 4.dp)
+                        )
+                    }
+                }
+                items(shown) { line ->
                     TermLineView(line, fontSize) {
                         if (line.text.isNotBlank()) clipboard.setText(AnnotatedString(line.text))
                     }
@@ -413,7 +466,8 @@ fun TerminalScreen(
     val fontSize = if (big) 12f else 10.5f
     val chips = remember {
         listOf(
-            "git status", "git log 5", "git push", "git remote -v",
+            "git status", "git log 5", "git push", "git reflog",
+            "gh workflow list", "gh workflow doctor", "gh run list",
             "gh auth status", "gh repo view", "diagnose", "ls"
         )
     }
