@@ -74,6 +74,16 @@ data class OpPreview(
     val sample: List<Pair<Char, String>>
 )
 
+/** 仓库体积构成：.git、工作区、目录占比、最大文件 */
+data class RepoSize(
+    val gitBytes: Long = 0,
+    val workBytes: Long = 0,
+    val dirs: List<Pair<String, Long>> = emptyList(),
+    val bigFiles: List<Pair<String, Long>> = emptyList()
+) {
+    val fileCount: Int get() = 0
+}
+
 /** 拉取前的安全检查结果：本地改动 / 未推送提交，会让拉取覆盖掉东西 */
 data class PullGuard(
     val dirtyFiles: Int,
@@ -155,6 +165,8 @@ data class UiState(
     val pullGuard: PullGuard? = null,
     /** 平板右侧常驻终端 */
     val dockTerm: Boolean = false,
+    val repoSize: RepoSize? = null,
+    val repoSizeBusy: Boolean = false,
     /** 命令历史，最新的在最后 */
     val termHistory: List<String> = emptyList(),
     /** 远程构建（GitHub Actions）最近几次运行 */
@@ -1265,6 +1277,46 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 refresh()
             }
             pullInternal(force = false)
+        }
+    }
+
+    /** 统计仓库体积：.git、工作区、一级目录占比、最大文件 */
+    fun loadRepoSize() {
+        val path = _state.value.repoPath
+        if (path.isBlank() || _state.value.repoSizeBusy) return
+        _state.update { it.copy(repoSizeBusy = true) }
+        viewModelScope.launch {
+            val size = withContext(Dispatchers.IO) {
+                runCatching {
+                    val root = File(path)
+                    val gitDir = File(root, ".git")
+                    var gitBytes = 0L
+                    if (gitDir.exists()) {
+                        gitDir.walkTopDown().filter { it.isFile }.forEach { gitBytes += it.length() }
+                    }
+                    var workBytes = 0L
+                    val dirTotals = mutableMapOf<String, Long>()
+                    val files = mutableListOf<Pair<String, Long>>()
+                    root.walkTopDown()
+                        .onEnter { it.name != ".git" && it.name != "build" && it.name != ".gradle" && it.name != "node_modules" }
+                        .filter { it.isFile }
+                        .forEach { f ->
+                            val len = f.length()
+                            workBytes += len
+                            val rel = f.relativeTo(root).path
+                            val top = if (rel.contains('/')) rel.substringBefore('/') else "(根目录)"
+                            dirTotals[top] = (dirTotals[top] ?: 0L) + len
+                            if (len > 200_000) files.add(rel to len)
+                        }
+                    RepoSize(
+                        gitBytes = gitBytes,
+                        workBytes = workBytes,
+                        dirs = dirTotals.entries.sortedByDescending { it.value }.take(6).map { it.key to it.value },
+                        bigFiles = files.sortedByDescending { it.second }.take(6)
+                    )
+                }.getOrNull()
+            }
+            _state.update { it.copy(repoSize = size ?: it.repoSize, repoSizeBusy = false) }
         }
     }
 

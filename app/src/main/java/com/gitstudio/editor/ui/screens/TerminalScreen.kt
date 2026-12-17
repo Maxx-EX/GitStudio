@@ -314,7 +314,8 @@ fun TerminalPanel(
                             "GitStudio shell\n" +
                                 "git / gh 走内置内核，其余交给系统 sh\n" +
                                 "点屏幕任意位置即可输入 · 长按某行可复制\n\n" +
-                                "试：git status  ·  gh auth status  ·  diagnose",
+                                "试：git status  ·  gh auth status  ·  diagnose\n" +
+                                "常用：alias st git status  ·  push all  ·  git conflicts  ·  gh workflow doctor",
                             fontFamily = FontFamily.Monospace,
                             fontSize = (fontSize - 0.5f).sp,
                             lineHeight = (fontSize + 5f).sp,

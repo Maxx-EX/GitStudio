@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -640,6 +641,104 @@ fun RepoScreen(
                                 Text("比对远端", fontSize = 11.sp, color = palette.primaryDeep)
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        item {
+            val size = state.repoSize
+            LaunchedEffect(state.repoPath) {
+                if (state.repoPath.isNotBlank() && size == null) vm.loadRepoSize()
+            }
+            fun human(b: Long): String = when {
+                b >= 1024L * 1024 * 1024 -> String.format("%.2f GB", b / 1024.0 / 1024 / 1024)
+                b >= 1024L * 1024 -> String.format("%.1f MB", b / 1024.0 / 1024)
+                b >= 1024 -> String.format("%.0f KB", b / 1024.0)
+                else -> "$b B"
+            }
+            SectionCard(
+                title = "仓库体积",
+                subtitle = "手机上最该盯的两个数：.git 和工作区"
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            size?.let { human(it.gitBytes) } ?: if (state.repoSizeBusy) "统计中…" else "—",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.text
+                        )
+                        Text(".git 历史", style = MaterialTheme.typography.bodySmall, color = palette.textTertiary)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            size?.let { human(it.workBytes) } ?: "—",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.text
+                        )
+                        Text("工作区文件", style = MaterialTheme.typography.bodySmall, color = palette.textTertiary)
+                    }
+                    TextButton(
+                        onClick = { vm.loadRepoSize() },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text(if (state.repoSizeBusy) "统计中" else "重新统计", fontSize = 11.sp, color = palette.primaryDeep)
+                    }
+                }
+                if (size != null) {
+                    val total = (size.gitBytes + size.workBytes).coerceAtLeast(1)
+                    Spacer(Modifier.height(10.dp))
+                    val gitFrac = size.gitBytes.toFloat() / total
+                    Row(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp))) {
+                        Box(Modifier.weight(gitFrac.coerceAtLeast(0.02f)).fillMaxHeight().background(palette.primary))
+                        Box(Modifier.weight((1f - gitFrac).coerceAtLeast(0.02f)).fillMaxHeight().background(palette.primarySoft))
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    size.dirs.forEach { (name, bytes) ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                name,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.textSecondary,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                            )
+                            Text(human(bytes), style = MaterialTheme.typography.bodySmall, color = palette.textTertiary)
+                        }
+                    }
+                    if (size.bigFiles.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text("较大的文件", style = MaterialTheme.typography.bodySmall, color = palette.textTertiary)
+                        size.bigFiles.forEach { (f, bytes) ->
+                            Row(
+                                Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    f,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.sp,
+                                    color = palette.textSecondary,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(human(bytes), fontSize = 10.sp, color = palette.warning)
+                            }
+                        }
+                    }
+                    if (size.gitBytes > 50L * 1024 * 1024) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            ".git 已经超过 50MB：大文件进过一次历史就会一直在，后续可以配合 git size 看是哪些文件撑起来的。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.warning
+                        )
                     }
                 }
             }
