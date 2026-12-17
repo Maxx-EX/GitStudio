@@ -14,8 +14,8 @@ android {
         applicationId = "com.gitstudio.editor"
         minSdk = 28
         targetSdk = 35
-        versionCode = 54
-        versionName = "0.51.0"
+        versionCode = 55
+        versionName = "0.52.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")

@@ -708,6 +708,17 @@ fun RepoScreen(
                                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                             )
                             Text(human(bytes), style = MaterialTheme.typography.bodySmall, color = palette.textTertiary)
+                            if (name != "(根目录)") {
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    "忽略",
+                                    fontSize = 10.sp,
+                                    color = palette.primaryDeep,
+                                    modifier = Modifier
+                                        .clickable { vm.ignoreFile("$name/") }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                                )
+                            }
                         }
                     }
                     if (size.bigFiles.isNotEmpty()) {
@@ -729,7 +740,25 @@ fun RepoScreen(
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(human(bytes), fontSize = 10.sp, color = palette.warning)
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    "忽略",
+                                    fontSize = 10.sp,
+                                    color = palette.primaryDeep,
+                                    modifier = Modifier
+                                        .clickable { vm.ignoreFile(f) }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                                )
                             }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(
+                            onClick = { vm.appendAndroidGitignore() },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text("补全 Android 忽略", fontSize = 11.sp, color = palette.primaryDeep)
                         }
                     }
                     if (size.gitBytes > 50L * 1024 * 1024) {

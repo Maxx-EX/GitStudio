@@ -1280,6 +1280,67 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** 把某个大文件加进 .gitignore（已存在则不重复加） */
+    fun ignoreFile(relPath: String) {
+        val path = _state.value.repoPath
+        if (path.isBlank() || relPath.isBlank()) return
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    val f = File(path, ".gitignore")
+                    val old = if (f.exists()) f.readText() else ""
+                    val entry = "/" + relPath.trimStart('/')
+                    val lines = old.lines().map { it.trim() }
+                    if (lines.contains(entry) || lines.contains(relPath)) return@runCatching false
+                    val head = if (old.isBlank() || old.endsWith("\n")) old else old + "\n"
+                    val add = if (old.isBlank()) "# 大文件不入库（GitStudio）\n$entry\n" else "\n# 大文件不入库（GitStudio）\n$entry\n"
+                    engine.writeFile(path, ".gitignore", head + add)
+                    true
+                }.getOrDefault(false)
+            }
+            if (ok) {
+                showMessage("已加入 .gitignore：$relPath")
+                loadRepoSize()
+                refresh()
+            } else {
+                showMessage(".gitignore 里已经有这一条了")
+            }
+        }
+    }
+
+    /** 一次性补全 Android/Gradle 常见忽略项，只加缺的那些 */
+    fun appendAndroidGitignore() {
+        val path = _state.value.repoPath
+        if (path.isBlank()) return
+        val wanted = listOf(
+            "build/", ".gradle/", "local.properties", ".idea/", "*.iml",
+            "captures/", ".cxx/", "*.apk", "*.aab", "*.jks", "*.keystore", ".DS_Store"
+        )
+        viewModelScope.launch {
+            val added = withContext(Dispatchers.IO) {
+                runCatching {
+                    val f = File(path, ".gitignore")
+                    val old = if (f.exists()) f.readText() else ""
+                    val have = old.lines().map { it.trim() }.toSet()
+                    val missing = wanted.filter { it !in have }
+                    if (missing.isEmpty()) return@runCatching 0
+                    val head = if (old.isBlank() || old.endsWith("\n")) old else old + "\n"
+                    val block = (if (old.isBlank()) "" else "\n") +
+                        "# Android / Gradle（GitStudio 补全）\n" + missing.joinToString("\n") + "\n"
+                    engine.writeFile(path, ".gitignore", head + block)
+                    missing.size
+                }.getOrDefault(0)
+            }
+            if (added > 0) {
+                showMessage("已补全 $added 条忽略规则")
+                loadRepoSize()
+                refresh()
+            } else {
+                showMessage(".gitignore 已经很全了")
+            }
+        }
+    }
+
     /** 统计仓库体积：.git、工作区、一级目录占比、最大文件 */
     fun loadRepoSize() {
         val path = _state.value.repoPath

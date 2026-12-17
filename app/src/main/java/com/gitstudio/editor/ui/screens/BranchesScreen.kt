@@ -80,6 +80,18 @@ fun BranchesScreen(vm: MainViewModel, state: UiState) {
                 Spacer(Modifier.width(8.dp))
                 Text("分支", style = MaterialTheme.typography.headlineSmall, color = palette.text)
                 Spacer(Modifier.weight(1f))
+                val unpushed = vm.hasUnpushedFor(state.repoPath)
+                if (unpushed) {
+                    Text(
+                        "当前分支有未推送提交",
+                        fontSize = 10.sp,
+                        color = palette.warning,
+                        modifier = Modifier
+                            .background(palette.warningBg, RoundedCornerShape(6.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                }
                 Text(
                     "${state.branches.size} 个",
                     style = MaterialTheme.typography.bodySmall,
@@ -126,6 +138,19 @@ fun BranchesScreen(vm: MainViewModel, state: UiState) {
                                 fontSize = 10.5.sp,
                                 color = palette.textTertiary
                             )
+                            if (branch.isHead && !state.remoteSlug.isNullOrBlank()) {
+                                val remoteSha = state.remoteSha
+                                val note = when {
+                                    remoteSha.isBlank() -> "远端 ${state.remoteSlug}：还没取到"
+                                    remoteSha == branch.sha -> "与 ${state.remoteSlug} 同步"
+                                    else -> "远端 ${state.remoteSlug} 在 ${remoteSha.take(7)}"
+                                }
+                                Text(
+                                    note,
+                                    fontSize = 9.5.sp,
+                                    color = if (remoteSha == branch.sha) palette.secondary else palette.warning
+                                )
+                            }
                         }
                         if (branch.isHead) {
                             Pill("当前", palette.primaryDeep, palette.primarySoft)
