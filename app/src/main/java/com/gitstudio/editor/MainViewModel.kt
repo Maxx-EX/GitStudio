@@ -2785,6 +2785,38 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             "run" -> {
                 val slug = com.gitstudio.editor.core.parseGitHubSlug(effectiveRemote().url)
                     ?: throw GitException("先给当前仓库配远程")
+                // gh run view <id>：看这一次运行里每个 job / step 的结果
+                if (rest.firstOrNull() == "view") {
+                    val id = rest.getOrNull(1) ?: throw GitException("用法：gh run view <run-id>")
+                    val (jc, jb) = withContext(Dispatchers.IO) {
+                        githubApi.rawGet(token, "/repos/${slug.first}/${slug.second}/actions/runs/$id/jobs?per_page=50")
+                    }
+                    if (jc != 200) { termSay("HTTP $jc\n${jb.take(300)}", 2) } else {
+                        val jobs = org.json.JSONObject(jb).optJSONArray("jobs")
+                        if (jobs == null || jobs.length() == 0) termSay("这次运行没有 job（可能还没开始）") else {
+                            for (i in 0 until jobs.length()) {
+                                val j = jobs.getJSONObject(i)
+                                termSay("■ ${j.optString("name")}  ${j.optString("status")}/${j.optString("conclusion")}", 1)
+                                val steps = j.optJSONArray("steps")
+                                if (steps != null) {
+                                    for (k in 0 until steps.length()) {
+                                        val st = steps.getJSONObject(k)
+                                        val mark = when (st.optString("conclusion")) {
+                                            "success" -> "✓"
+                                            "failure" -> "✗"
+                                            "skipped" -> "-"
+                                            else -> "·"
+                                        }
+                                        termSay("  $mark ${st.optInt("number")}. ${st.optString("name")}")
+                                    }
+                                }
+                            }
+                            termSay("")
+                            termSay("失败时看日志：gh run logs $id  或仓库页 CI 卡片里的日志")
+                        }
+                    }
+                    return@runGhCommand
+                }
                 val (code, body) = withContext(Dispatchers.IO) {
                     githubApi.rawGet(token, "/repos/${slug.first}/${slug.second}/actions/runs?per_page=10")
                 }

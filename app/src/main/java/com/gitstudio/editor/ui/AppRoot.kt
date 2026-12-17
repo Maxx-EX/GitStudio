@@ -212,6 +212,17 @@ fun AppRoot(vm: MainViewModel) {
                     repoName = if (state.hasRepo && !listMode) state.repoName else "GitStudio",
                     branch = state.branch,
                     hasRepo = state.hasRepo,
+                    remoteSlug = state.remoteSlug,
+                    onOpenRemote = { slug ->
+                        runCatching {
+                            context.startActivity(
+                                android.content.Intent(
+                                    android.content.Intent.ACTION_VIEW,
+                                    android.net.Uri.parse("https://github.com/$slug")
+                                )
+                            )
+                        }
+                    },
                     onStats = { overlay = "stats" },
                     onAi = { overlay = "ai" },
                     onSearch = { overlay = "search" },
@@ -480,7 +491,7 @@ fun AppRoot(vm: MainViewModel) {
 }
 
 
-private const val CURRENT_VERSION = "0.53.0"
+private const val CURRENT_VERSION = "0.54.0"
 
 /** 更新弹窗：不用系统 AlertDialog，改成和主界面同一套玻璃卡片。 */
 @Composable
@@ -776,6 +787,8 @@ private fun MainBar(
     repoName: String,
     branch: String,
     hasRepo: Boolean,
+    remoteSlug: String,
+    onOpenRemote: (String) -> Unit,
     onStats: () -> Unit,
     onAi: () -> Unit,
     onSearch: () -> Unit,
@@ -820,6 +833,20 @@ private fun MainBar(
             if (hasRepo) {
                 Spacer(Modifier.width(8.dp))
                 Pill(branch, palette.primaryDeep, palette.primarySoft)
+                if (remoteSlug.isNotBlank()) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        remoteSlug,
+                        fontSize = 9.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = palette.textTertiary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .clickable { onOpenRemote(remoteSlug) }
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                    )
+                }
             }
             Spacer(Modifier.weight(1f))
             BarIcon(Icons.Outlined.Search, "搜索", enabled = hasRepo, tint = palette.textSecondary, onClick = onSearch)
