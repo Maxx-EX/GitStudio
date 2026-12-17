@@ -395,6 +395,21 @@ fun RepoScreen(
                         color = palette.textTertiary
                     )
                 } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "已绑定 ${state.recents.count { vm.remoteSlugFor(it.path) != null }} / ${state.recents.size} 个项目",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textTertiary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = { vm.pushAllProjects() },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text("全部推送", fontSize = 11.sp, color = palette.primaryDeep)
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
                     Column {
                         state.recents.forEach { recent ->
                             RecentRow(

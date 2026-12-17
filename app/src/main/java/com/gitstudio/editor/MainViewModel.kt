@@ -1036,8 +1036,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 真正干活的部分，跑在 IO 线程 */
-    private suspend fun oneClickPush(path: String): String {
-        val branch = _state.value.branch.ifBlank { "main" }
+    private suspend fun oneClickPush(path: String, branchOverride: String? = null): String {
+        val branch = branchOverride?.takeIf { it.isNotBlank() }
+            ?: (repoRemoteStore.get(path)?.second ?: "").takeIf { it.isNotBlank() && path != _state.value.repoPath }
+            ?: _state.value.branch.ifBlank { "main" }
         val (author, email) = settingsStore.identity(engine)
 
         // ① 仓库没初始化就先 init（这就是「点了推送没反应」的常见原因）
@@ -1129,6 +1131,56 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 }
             }
+        }
+    }
+
+    /**
+     * 多项目批量推送：只用每个项目自己绑定的远程，互不串。
+     * 没绑定的直接跳过（不自动建仓，避免一次点错建出一堆空仓库）。
+     */
+    fun pushAllProjects() {
+        if (_state.value.loading) return
+        val targets = _state.value.recents
+        if (targets.isEmpty()) {
+            showMessage("还没有打开过的项目")
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(loading = true, busyLabel = "批量推送中…", error = null) }
+            termLog("")
+            termLog("$ push --all  共 ${targets.size} 个项目", 1)
+            var ok = 0
+            var skipped = 0
+            val failed = mutableListOf<String>()
+            for (r in targets) {
+                val binding = runCatching { repoRemoteStore.get(r.path) }.getOrNull()
+                val url = binding?.first.orEmpty()
+                if (url.isBlank()) {
+                    skipped++
+                    termLog("· ${r.name}  跳过：未绑定远程", 0)
+                    continue
+                }
+                termLog("· ${r.name}  →  $url")
+                _state.update { it.copy(busyLabel = "推送 ${r.name} …") }
+                runCatching { oneClickPush(r.path, binding?.second.orEmpty()) }
+                    .onSuccess { msg ->
+                        ok++
+                        termLog("  ✓ $msg", 1)
+                    }
+                    .onFailure { e ->
+                        failed.add(r.name)
+                        termLog("  ✗ ${e.message ?: "推送失败"}", 2)
+                    }
+            }
+            termLog("")
+            termLog("结果：成功 $ok · 跳过未绑定 $skipped · 失败 ${failed.size}", if (failed.isEmpty()) 1 else 2)
+            if (failed.isNotEmpty()) termLog("失败项目：${failed.joinToString("、")}", 2)
+            _state.update { it.copy(loading = false, busyLabel = null) }
+            showMessage(
+                if (failed.isEmpty()) "批量推送完成：$ok 个项目已推送"
+                else "批量推送：成功 $ok，失败 ${failed.size}"
+            )
+            refresh()
         }
     }
 
@@ -1525,9 +1577,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 } else if (builtin == "diagnose" || builtin == "gs" && argvs.getOrNull(1) == "diagnose") {
                     runDiagnose()
                 } else if (builtin == "push" || builtin == "sync") {
-                    // 裸命令也走一键推送，省得记 git 参数
-                    termLog("→ 一键推送", 1)
-                    push()
+                    // 裸命令也走一键推送，省得记 git 参数；push all 走多项目批量
+                    if (argvs.getOrNull(1) == "all" || argvs.getOrNull(1) == "--all") {
+                        pushAllProjects()
+                    } else {
+                        termLog("→ 一键推送", 1)
+                        push()
+                    }
                 } else if (builtin == "git" || builtin == "gh") {
                     val cap = StringBuilder()
                     termCapture = cap
@@ -1942,6 +1998,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             "conflicts" -> {
                 scanConflicts()
+            }
+            "all" -> {
+                pushAllProjects()
             }
             "size", "du" -> {
                 val root = File(path)

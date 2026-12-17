@@ -428,7 +428,7 @@ fun AppRoot(vm: MainViewModel) {
 }
 
 
-private const val CURRENT_VERSION = "0.48.0"
+private const val CURRENT_VERSION = "0.49.0"
 
 /** 更新弹窗：不用系统 AlertDialog，改成和主界面同一套玻璃卡片。 */
 @Composable
