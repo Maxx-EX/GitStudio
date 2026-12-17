@@ -74,6 +74,15 @@ data class OpPreview(
     val sample: List<Pair<Char, String>>
 )
 
+/** 工作区里的一处冲突：第几个 hunk、当前版本内容、远端版本内容 */
+data class ConflictHunk(
+    val file: String,
+    val index: Int,
+    val startLine: Int,
+    val ours: List<String>,
+    val theirs: List<String>
+)
+
 /** 仓库体积构成：.git、工作区、目录占比、最大文件 */
 data class RepoSize(
     val gitBytes: Long = 0,
@@ -166,6 +175,8 @@ data class UiState(
     /** 平板右侧常驻终端 */
     val dockTerm: Boolean = false,
     val repoSize: RepoSize? = null,
+    val conflictHunks: List<ConflictHunk> = emptyList(),
+    val conflictsBusy: Boolean = false,
     val repoSizeBusy: Boolean = false,
     /** 命令历史，最新的在最后 */
     val termHistory: List<String> = emptyList(),
@@ -1341,6 +1352,147 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** 扫描所有带冲突标记的文件，按 hunk 拆开，供逐块选择保留哪边 */
+    fun loadConflicts() {
+        val path = _state.value.repoPath
+        if (path.isBlank() || _state.value.conflictsBusy) return
+        _state.update { it.copy(conflictsBusy = true) }
+        viewModelScope.launch {
+            val hunks = withContext(Dispatchers.IO) {
+                runCatching {
+                    val root = File(path)
+                    val out = mutableListOf<ConflictHunk>()
+                    root.walkTopDown()
+                        .onEnter { it.name != ".git" && it.name != "build" && it.name != ".gradle" && it.name != "node_modules" }
+                        .filter { it.isFile && it.length() < 2_000_000 }
+                        .forEach { f ->
+                            val text = runCatching { f.readText() }.getOrNull() ?: return@forEach
+                            if (!text.contains("<<<<<<<")) return@forEach
+                            val rel = f.relativeTo(root).path
+                            out.addAll(parseHunks(rel, text.lines()))
+                        }
+                    out
+                }.getOrDefault(emptyList())
+            }
+            _state.update { it.copy(conflictHunks = hunks, conflictsBusy = false) }
+        }
+    }
+
+    /** 把冲突行拆成 hunk；容忍没有 ||||||| 基线的普通冲突 */
+    private fun parseHunks(rel: String, lines: List<String>): List<ConflictHunk> {
+        val out = mutableListOf<ConflictHunk>()
+        var i = 0
+        var idx = 0
+        while (i < lines.size) {
+            if (!lines[i].startsWith("<<<<<<<")) { i++; continue }
+            val start = i
+            val ours = mutableListOf<String>()
+            val theirs = mutableListOf<String>()
+            var side = 0 // 0=ours 1=base 2=theirs
+            i++
+            while (i < lines.size) {
+                val l = lines[i]
+                when {
+                    l.startsWith("|||||||") -> { side = 1; i++ }
+                    l.startsWith("=======") && side != 2 -> { side = 2; i++ }
+                    l.startsWith(">>>>>>>") -> { i++; break }
+                    side == 0 -> { ours.add(l); i++ }
+                    side == 2 -> { theirs.add(l); i++ }
+                    else -> i++ // 基线内容丢掉
+                }
+            }
+            out.add(ConflictHunk(rel, idx, start + 1, ours, theirs))
+            idx++
+        }
+        return out
+    }
+
+    /** keepOurs=true 保留本地版本，false 保留远端版本；只处理这一处 */
+    fun resolveHunk(file: String, index: Int, keepOurs: Boolean) {
+        val path = _state.value.repoPath
+        if (path.isBlank()) return
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    val f = File(path, file)
+                    if (!f.exists()) return@runCatching false
+                    val lines = f.readText().lines()
+                    val hunks = parseHunks(file, lines)
+                    val target = hunks.firstOrNull { it.index == index } ?: return@runCatching false
+                    // 重新定位这一段的行范围
+                    var start = -1
+                    var end = -1
+                    var seen = -1
+                    var i = 0
+                    while (i < lines.size) {
+                        if (lines[i].startsWith("<<<<<<<")) {
+                            seen++
+                            if (seen == index) { start = i; break }
+                        }
+                        i++
+                    }
+                    if (start < 0) return@runCatching false
+                    end = start
+                    while (end < lines.size && !lines[end].startsWith(">>>>>>>")) end++
+                    if (end >= lines.size) return@runCatching false
+                    val chosen = if (keepOurs) target.ours else target.theirs
+                    val newLines = lines.subList(0, start) + chosen + lines.subList(end + 1, lines.size)
+                    engine.writeFile(path, file, newLines.joinToString("\n"))
+                    true
+                }.getOrDefault(false)
+            }
+            if (ok) {
+                showMessage(if (keepOurs) "已保留本地版本" else "已保留远端版本")
+                reloadTabFromDisk(file)
+                loadConflicts()
+                refresh()
+            } else {
+                showMessage("这段冲突已经变了，重新扫一下")
+                loadConflicts()
+            }
+        }
+    }
+
+    /** 整份文件按一边解决，剩下的全清掉 */
+    fun resolveAllInFile(file: String, keepOurs: Boolean) {
+        val path = _state.value.repoPath
+        if (path.isBlank()) return
+        viewModelScope.launch {
+            val n = withContext(Dispatchers.IO) {
+                runCatching {
+                    val f = File(path, file)
+                    if (!f.exists()) return@runCatching 0
+                    var lines = f.readText().lines()
+                    var count = 0
+                    while (true) {
+                        val hunks = parseHunks(file, lines)
+                        if (hunks.isEmpty()) break
+                        val h = hunks.first()
+                        var start = -1
+                        var i = 0
+                        while (i < lines.size) {
+                            if (lines[i].startsWith("<<<<<<<")) { start = i; break }
+                            i++
+                        }
+                        if (start < 0) break
+                        var end = start
+                        while (end < lines.size && !lines[end].startsWith(">>>>>>>")) end++
+                        if (end >= lines.size) break
+                        val chosen = if (keepOurs) h.ours else h.theirs
+                        lines = lines.subList(0, start) + chosen + lines.subList(end + 1, lines.size)
+                        count++
+                    }
+                    if (count > 0) engine.writeFile(path, file, lines.joinToString("\n"))
+                    count
+                }.getOrDefault(0)
+            }
+            showMessage(if (n > 0) "已处理 $file 的 $n 处冲突" else "没有可处理的冲突")
+            reloadTabFromDisk(file)
+            loadConflicts()
+            refresh()
+        }
+    }
+
     /** 统计仓库体积：.git、工作区、一级目录占比、最大文件 */
     fun loadRepoSize() {
         val path = _state.value.repoPath
@@ -1496,6 +1648,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     termLog("· $f  标记行：${marks.joinToString(", ")}", 2)
                 }
                 termLog("在编辑器里删掉 <<<<<<< / ======= / >>>>>>> 三行并合并内容，然后提交", 1)
+                loadConflicts()
                 showMessage("发现 ${hits.size} 个文件带冲突标记，已列在终端")
             }
         }
@@ -3052,6 +3205,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun warmUpWorkspace() {
         viewModelScope.launch(Dispatchers.IO) {
             workspaceDir = runCatching { engine.defaultWorkspace().absolutePath }.getOrDefault("")
+        }
+    }
+
+    /** 冲突解决后重新读盘，避免编辑器里还留着带标记的旧内容 */
+    private fun reloadTabFromDisk(path: String) {
+        val hasTab = _state.value.tabs.any { it.path == path }
+        if (!hasTab) return
+        viewModelScope.launch {
+            val text = withContext(Dispatchers.IO) {
+                runCatching { engine.readWorkingFile(repo(), path) }.getOrDefault("")
+            }
+            _state.update { st ->
+                st.copy(
+                    tabs = st.tabs.map { if (it.path == path) it.copy(text = text, original = text) else it },
+                    activePath = path
+                )
+            }
         }
     }
 

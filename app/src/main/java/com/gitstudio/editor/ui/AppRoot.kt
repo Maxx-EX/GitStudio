@@ -189,6 +189,7 @@ fun AppRoot(vm: MainViewModel) {
             "aiSessions" -> "对话"
             "todos" -> "待办扫描"
             "check" -> "项目体检"
+            "conflicts" -> "冲突处理"
             "terminal" -> "终端"
             "patch" -> "改造"
             else -> ""
@@ -367,6 +368,15 @@ fun AppRoot(vm: MainViewModel) {
                                     target == "stats" -> StatsScreen(state)
                                     target == "rules" -> RulesScreen(vm, state)
                                     target == "patch" -> PatchScreen(vm, state) { overlay = null }
+                                    target == "conflicts" -> com.gitstudio.editor.ui.screens.ConflictsScreen(
+                                        vm = vm,
+                                        state = state,
+                                        onOpenFile = { path ->
+                                            vm.openFile(path)
+                                            tab = "editor"
+                                            overlay = null
+                                        }
+                                    )
                                     target == "check" -> CodeCheckScreen(
                                         vm = vm,
                                         state = state,
@@ -427,6 +437,7 @@ fun AppRoot(vm: MainViewModel) {
                                         onOpenTodos = { overlay = "todos" },
                                         onOpenTerminal = { overlay = "terminal" },
                                         onOpenCheck = { overlay = "check" },
+                                        onOpenConflicts = { overlay = "conflicts" },
                                         onSearch = { overlay = "search" }
                                     )
                                     target == "changes" -> ChangesScreen(vm, state, settings.fontSize)
@@ -469,7 +480,7 @@ fun AppRoot(vm: MainViewModel) {
 }
 
 
-private const val CURRENT_VERSION = "0.52.0"
+private const val CURRENT_VERSION = "0.53.0"
 
 /** 更新弹窗：不用系统 AlertDialog，改成和主界面同一套玻璃卡片。 */
 @Composable

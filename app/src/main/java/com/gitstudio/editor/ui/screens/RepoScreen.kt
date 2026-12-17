@@ -50,6 +50,7 @@ import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.MergeType
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Star
@@ -122,6 +123,7 @@ fun RepoScreen(
     onOpenTodos: () -> Unit = {},
     onOpenTerminal: () -> Unit = {},
     onOpenCheck: () -> Unit = {},
+    onOpenConflicts: () -> Unit = {},
     onSearch: () -> Unit = {}
 ) {
     if (!state.hasRepo || listMode) {
@@ -226,6 +228,7 @@ fun RepoScreen(
                 onTodos = onOpenTodos,
                 onTerminal = onOpenTerminal,
                 onCheck = onOpenCheck,
+                onConflicts = onOpenConflicts,
                 onRules = onOpenRules,
                 onSettings = onOpenSettings,
                 onCloseRepo = { vm.closeRepo() }
@@ -1127,6 +1130,7 @@ private fun QuickActions(
     onTodos: () -> Unit,
     onTerminal: () -> Unit,
     onCheck: () -> Unit,
+    onConflicts: () -> Unit,
     onRules: () -> Unit,
     onSettings: () -> Unit,
     onCloseRepo: () -> Unit
@@ -1155,6 +1159,12 @@ private fun QuickActions(
         Quick("待办扫描", Icons.Outlined.Checklist, palette.accent, palette.accentSoft) { onTodos() },
         Quick("终端", Icons.Outlined.Terminal, palette.primaryDeep, palette.primarySoft) { onTerminal() },
         Quick("拦截规则", Icons.Outlined.Block, palette.primaryDeep, palette.primarySoft) { onRules() },
+        Quick(
+            if (state.conflictHunks.isEmpty()) "冲突处理" else "冲突 ${state.conflictHunks.size} 处",
+            Icons.Outlined.MergeType,
+            if (state.conflictHunks.isEmpty()) palette.secondary else palette.danger,
+            if (state.conflictHunks.isEmpty()) palette.secondarySoft else palette.warningBg
+        ) { onConflicts() },
         Quick("项目体检", Icons.Outlined.FactCheck, palette.primaryDeep, palette.primarySoft) { onCheck() },
         Quick("复制路径", Icons.Outlined.ContentCopy, palette.textSecondary, palette.surfaceSunken) {
             clipboard.setText(AnnotatedString(state.repoPath))
