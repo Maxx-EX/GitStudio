@@ -65,6 +65,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -273,6 +274,29 @@ fun AppRoot(vm: MainViewModel) {
                                 .padding(top = 6.dp, end = 10.dp),
                             horizontalAlignment = Alignment.End
                         ) {
+                            // 平板：右侧常驻终端开关
+                            if (wide && state.repoPath.isNotBlank()) {
+                                Box(
+                                    Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (state.dockTerm) palette.primarySoft.copy(alpha = 0.95f)
+                                            else palette.surfaceRaised.copy(alpha = 0.86f)
+                                        )
+                                        .border(1.dp, palette.divider.copy(alpha = 0.6f), CircleShape)
+                                        .clickable { vm.setDockTerm(!state.dockTerm) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.Terminal,
+                                        "常驻终端",
+                                        tint = palette.primaryDeep.copy(alpha = 0.9f),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Spacer(Modifier.height(8.dp))
+                            }
                             // 夜间
                             Box(
                                 Modifier
@@ -414,6 +438,23 @@ fun AppRoot(vm: MainViewModel) {
                         }
                     }
                 }
+                if (wide && overlay == null && state.dockTerm && state.repoPath.isNotBlank()) {
+                    Box(Modifier.width(1.dp).fillMaxHeight().background(palette.divider))
+                    Box(
+                        Modifier
+                            .width(if (wide) 420.dp else 320.dp)
+                            .fillMaxHeight()
+                    ) {
+                        androidx.compose.runtime.key(state.repoPath) {
+                            com.gitstudio.editor.ui.screens.TerminalPanel(
+                                vm = vm,
+                                state = state,
+                                embedded = false,
+                                onClose = { vm.setDockTerm(false) }
+                            )
+                        }
+                    }
+                }
             }
 
             AnimatedVisibility(
@@ -428,7 +469,7 @@ fun AppRoot(vm: MainViewModel) {
 }
 
 
-private const val CURRENT_VERSION = "0.49.0"
+private const val CURRENT_VERSION = "0.50.0"
 
 /** 更新弹窗：不用系统 AlertDialog，改成和主界面同一套玻璃卡片。 */
 @Composable

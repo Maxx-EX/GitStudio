@@ -153,6 +153,8 @@ data class UiState(
     val termCwd: String = "",
     /** 拉取被本地改动挡住时，弹出选择框 */
     val pullGuard: PullGuard? = null,
+    /** 平板右侧常驻终端 */
+    val dockTerm: Boolean = false,
     /** 命令历史，最新的在最后 */
     val termHistory: List<String> = emptyList(),
     /** 远程构建（GitHub Actions）最近几次运行 */
@@ -198,6 +200,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val updateChecker = com.gitstudio.editor.core.UpdateChecker()
     private val workspaceStore = WorkspaceStore(app)
     private val repoRemoteStore = com.gitstudio.editor.data.RepoRemoteStore(app)
+    private val aliasStore = com.gitstudio.editor.data.AliasStore(app)
     private val aiSessionStore = AiSessionStore(app)
     private val ai = AiAssistant()
     private var lastAutoBackupAt = 0L
@@ -1265,6 +1268,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun setDockTerm(on: Boolean) {
+        _state.update { it.copy(dockTerm = on) }
+    }
+
     fun dismissPullGuard() {
         _state.update { it.copy(pullGuard = null) }
     }
@@ -1553,10 +1560,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         out.trimEnd('\n')
     }.getOrElse { "（管道执行失败：${it.message}）" }
 
-    fun runTerminal(raw: String) {
-        val input = raw.trim()
+    fun runTerminal(rawInput: String) {
+        var input = rawInput.trim()
         if (input.isEmpty()) return
         if (_state.value.termRunning) return
+        // 别名展开：只替换第一个词，后面的参数原样接上
+        val firstWord = input.substringBefore(' ')
+        val aliasVal = runCatching { aliasStore.get(firstWord) }.getOrNull()
+        if (aliasVal != null) {
+            val restArgs = input.removePrefix(firstWord).trim()
+            input = if (restArgs.isEmpty()) aliasVal else "$aliasVal $restArgs"
+        }
         termSay("$ $input", 1)
         _state.update {
             it.copy(termHistory = (it.termHistory + input).takeLast(80))
@@ -1572,7 +1586,33 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val argvs = head.trim().split(Regex("\\s+"))
                 val builtin = argvs.firstOrNull()
 
-                if (builtin == "clear" || builtin == "cls") {
+                if (builtin == "alias") {
+                    val body = input.removePrefix("alias").trim()
+                    if (body.isEmpty()) {
+                        val map = aliasStore.all()
+                        if (map.isEmpty()) termLog("还没有别名。用法：alias st git status", 0) else {
+                            map.forEach { (k, v) -> termLog("alias $k='$v'") }
+                        }
+                    } else {
+                        val clean = body.removePrefix("-d ").trim()
+                        val name = clean.substringBefore('=').substringBefore(' ').trim()
+                        val value = if (clean.contains('=')) clean.substringAfter('=').trim()
+                        else clean.removePrefix(name).trim()
+                        if (value.isBlank()) {
+                            aliasStore.remove(name)
+                            termLog("已删除别名 $name", 1)
+                        } else {
+                            aliasStore.put(name, value)
+                            termLog("✓ $name → $value", 1)
+                        }
+                    }
+                } else if (builtin == "unalias") {
+                    val name = argvs.getOrNull(1)
+                    if (name == null) termLog("用法：unalias st", 2) else {
+                        aliasStore.remove(name)
+                        termLog("已删除别名 $name", 1)
+                    }
+                } else if (builtin == "clear" || builtin == "cls") {
                     clearTerminal()
                 } else if (builtin == "diagnose" || builtin == "gs" && argvs.getOrNull(1) == "diagnose") {
                     runDiagnose()
